@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0f14" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="MegaWeekend: marcadores en vivo, mesa de árbitros y programación de torneos de vóley." />
+    <title>MegaWeekend — Torneos de vóley en vivo</title>
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="auth.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#inicio" aria-label="MegaWeekend, inicio" data-view="public">
+        <img class="brand-logo" src="logo.png" alt="" width="48" height="48" />
+        <span class="brand-name">MegaWeekend</span>
+      </a>
+      <nav class="main-nav" aria-label="Navegación principal">
+        <button class="nav-link active" data-view="public">Marcadores</button>
+        <button class="nav-link" data-view="referee" data-private="referee">Árbitros <span class="nav-lock" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg></span></button>
+        <button class="nav-link" data-view="admin" data-private="admin">Organizador <span class="nav-lock" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg></span></button>
+      </nav>
+      <div class="topbar-right">
+        <span class="live-indicator"><i></i> EN JUEGO</span>
+        <span class="edition-label" id="session-label">MARCADORES PÚBLICOS · SIN CUENTA</span>
+        <button id="logout-button" class="logout-button" hidden>Cerrar sesión</button>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <section id="view-public" class="app-view">
+        <div class="hero-row">
+          <div class="hero-copy">
+            <p class="eyebrow"><span class="eyebrow-line"></span> FIN DE SEMANA DE COMPETENCIA</p>
+            <h1>El torneo se vive<br /><em>punto a punto.</em></h1>
+            <p class="hero-description">Sigue cada partido de MegaWeekend en tiempo real. Encuentra los marcadores, la programación y la cancha de cada encuentro, sin crear ninguna cuenta.</p>
+            <div class="hero-actions">
+              <a class="button button-primary" href="#marcadores">Ver marcadores <span aria-hidden="true">↓</span></a>
+              <button class="button button-ghost" data-view="referee">Acceso árbitros <span aria-hidden="true">↗</span></button>
+            </div>
+          </div>
+          <div class="hero-art" aria-label="Ilustración de una cancha de vóley de noche" role="img">
+            <div class="art-sun"></div><div class="court-lines"><i></i><i></i><i></i><i></i><b></b></div>
+            <div class="art-ball"><span></span><span></span><span></span></div>
+            <div class="art-caption"><span>01 / 04</span><b>JUEGA CON TODO</b></div>
+          </div>
+        </div>
+
+        <div class="section-heading" id="marcadores">
+          <div><p class="eyebrow">LA JORNADA</p><h2>Marcadores <span class="heading-count" id="match-count">0</span></h2></div>
+          <div class="filter-groups">
+            <div class="category-pills" role="group" aria-label="Filtrar por rama">
+              <button class="category-pill selected" data-category-filter="all">Todas las ramas</button>
+              <button class="category-pill" data-category-filter="masculino">Masculino</button>
+              <button class="category-pill" data-category-filter="femenino">Femenino</button>
+            </div>
+            <div class="filter-pills" role="group" aria-label="Filtrar por estado del partido">
+              <button class="filter-pill selected" data-filter="all">Todos</button>
+              <button class="filter-pill" data-filter="live">En vivo</button>
+              <button class="filter-pill" data-filter="scheduled">Próximos</button>
+              <button class="filter-pill" data-filter="final">Finalizados</button>
+            </div>
+          </div>
+        </div>
+        <div class="content-layout">
+          <div>
+            <div id="match-grid" class="match-grid"></div>
+            <div id="empty-state" class="empty-state" hidden><span>◌</span><h3>No hay partidos en esta lista</h3><p>Prueba con otro filtro o revisa la programación.</p></div>
+          </div>
+          <aside class="sidebar-card">
+            <div class="sidebar-top"><div><p class="eyebrow">EL MAPA DEL JUEGO</p><h3>Canchas</h3></div><span class="pin-icon" aria-hidden="true">⌖</span></div>
+            <p class="sidebar-intro">Consulta dónde se juega cada encuentro de la jornada.</p>
+            <div id="court-list" class="court-list"></div>
+            <div class="sidebar-note"><span>✳</span><p>Los marcadores se actualizan mientras se juega cada partido.</p></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="view-referee" class="app-view" hidden>
+        <div class="workspace-heading">
+          <div><p class="eyebrow"><span class="eyebrow-line"></span> MESA DE CONTROL</p><h1>Control del <em>partido.</em></h1><p>Selecciona el encuentro y registra cada punto desde la cancha.</p></div>
+          <div class="workspace-badge"><span class="badge-dot"></span> <span id="referee-badge">PANEL DE ÁRBITROS</span></div>
+        </div>
+        <div class="referee-layout">
+          <section class="ref-main panel">
+            <div class="panel-heading"><div><p class="eyebrow">ENCUENTRO ASIGNADO</p><h2>Marcador en vivo</h2></div><label class="select-wrap"><span class="sr-only">Seleccionar partido</span><select id="ref-match-select"></select><span aria-hidden="true">⌄</span></label></div>
+            <div id="ref-scoreboard"></div>
+          </section>
+          <aside class="ref-help panel"><span class="help-icon">＋</span><p class="eyebrow">CONTROL DE PUNTOS</p><h3>Un toque,<br />un punto.</h3><p>Suma o quita puntos a cualquier equipo. Si te equivocas, deshaz el último cambio; el público verá la corrección al instante.</p><div class="help-rule"></div><div class="rule-row"><span>Sets</span><b>Al mejor de 3</b></div><div class="rule-row"><span>Set regular</span><b>25 puntos · diferencia de 2</b></div><div class="rule-row"><span>Set decisivo</span><b>15 puntos · diferencia de 2</b></div></aside>
+        </div>
+      </section>
+
+      <section id="view-admin" class="app-view" hidden>
+        <div class="workspace-heading">
+          <div><p class="eyebrow"><span class="eyebrow-line"></span> CENTRO DE ORGANIZACIÓN</p><h1>Todo listo para <em>jugar.</em></h1><p>Gestiona los equipos y mantén al día la programación del torneo.</p></div>
+          <div class="workspace-badge admin-badge"><span class="badge-dot"></span> SOLO ORGANIZADOR</div>
+        </div>
+        <div class="admin-tabs" role="tablist" aria-label="Secciones de organización">
+          <button class="admin-tab selected" data-admin-tab="schedule">Programación <span id="admin-match-count">0</span></button>
+          <button class="admin-tab" data-admin-tab="teams">Equipos <span id="admin-team-count">0</span></button>
+        </div>
+        <section id="admin-schedule" class="admin-view">
+          <div class="admin-columns">
+            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">JORNADA</p><h2>Partidos programados</h2></div><span class="quiet-tag">EDITABLE</span></div><div id="admin-match-list" class="admin-match-list"></div></div>
+            <form id="add-match-form" class="panel add-form">
+              <p class="eyebrow">NUEVO ENCUENTRO</p><h2>Agregar partido</h2>
+              <label>Rama<select name="category" required><option value="masculino">Masculino</option><option value="femenino">Femenino</option></select></label>
+              <label>Equipo local<select name="teamA" required></select></label>
+              <label>Equipo visitante<select name="teamB" required></select></label>
+              <label>Cancha<input name="court" required maxlength="45" placeholder="Ej. Cancha Central" /></label>
+              <label>Hora<input name="time" type="time" required value="14:00" /></label>
+              <button class="button button-primary form-submit" type="submit">+ Agregar a la jornada</button>
+            </form>
+          </div>
+        </section>
+        <section id="admin-teams" class="admin-view" hidden>
+          <div class="admin-columns teams-columns">
+            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">PARTICIPANTES</p><h2>Equipos del torneo</h2></div><span class="quiet-tag">EDITABLE</span></div><div id="admin-team-list" class="admin-team-list"></div></div>
+            <form id="add-team-form" class="panel add-form">
+              <p class="eyebrow">NUEVO EQUIPO</p><h2>Sumar un equipo</h2><label>Nombre del equipo<input name="name" required maxlength="40" placeholder="Ej. Las Panteras" /></label><label>Rama<select name="category" required><option value="masculino">Masculino</option><option value="femenino">Femenino</option></select></label><p class="form-hint">Cada equipo y partido pertenece a una rama. Solo se pueden enfrentar equipos de la misma rama.</p><button class="button button-primary form-submit" type="submit">+ Agregar equipo</button>
+            </form>
+          </div>
+        </section>
+        <div class="workspace-note"><span>ⓘ</span> Los cambios se guardan en el servidor y se reflejan al instante en los marcadores públicos.</div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-main">
+        <div class="footer-about">
+          <a class="brand footer-brand" href="#inicio" aria-label="MegaWeekend, inicio" data-view="public"><img class="brand-logo" src="logo.png" alt="" width="48" height="48" /><span class="brand-name">MegaWeekend</span></a>
+          <p>Plataforma de gestión de torneos de vóley: marcadores en vivo para el público, mesa de control para árbitros y programación para organizadores.</p>
+        </div>
+        <nav class="footer-links" aria-label="Pie de página">
+          <p class="eyebrow">EXPLORAR</p>
+          <button type="button" data-view="public">Marcadores en vivo</button>
+          <button type="button" data-view="referee">Mesa de árbitros</button>
+          <button type="button" data-view="admin">Organizadores</button>
+        </nav>
+      </div>
+      <div class="footer-bottom">
+        <p>© <span id="footer-year">2026</span> MEGAWEEKEND <span>·</span> EL JUEGO NOS UNE</p>
+        <a href="#inicio" class="back-top" data-view="public">VOLVER ARRIBA ↑</a>
+      </div>
+    </footer>
+
+    <div id="auth-modal" class="auth-overlay" hidden>
+      <form id="auth-form" class="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title" data-role="referee" data-mode="login">
+        <button type="button" id="auth-close" class="auth-close" aria-label="Cerrar">×</button>
+        <span class="auth-mark">MW</span><p class="eyebrow" id="auth-eyebrow">ACCESO EXCLUSIVO</p>
+        <h2 id="auth-title">Ingresar</h2><p id="auth-description" class="auth-description"></p>
+        <div id="auth-tabs" class="auth-tabs" role="tablist" aria-label="Tipo de acceso" hidden>
+          <button type="button" role="tab" data-auth-mode="login" class="selected">Ingresar</button>
+          <button type="button" role="tab" data-auth-mode="register">Crear cuenta</button>
+        </div>
+        <input type="hidden" name="role" id="auth-role-input" />
+        <label class="auth-field" data-auth-only="register">Nombre completo<input id="auth-name" name="name" type="text" autocomplete="name" maxlength="60" /></label>
+        <label class="auth-field"><span id="auth-identifier-label">Correo electrónico</span><input id="auth-identifier" name="identifier" type="email" autocomplete="email" maxlength="120" required /></label>
+        <label class="auth-field"><span>Clave de acceso</span><input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required /></label>
+        <label class="auth-field" data-auth-only="register">Código de invitación<input id="auth-invite" name="inviteCode" type="text" autocomplete="off" maxlength="80" /></label>
+        <p id="auth-notice" class="auth-notice" hidden></p>
+        <p id="auth-error" class="auth-error" role="alert" hidden></p>
+        <button class="button button-primary auth-submit" type="submit"><span id="auth-submit-label">Continuar</span> <span aria-hidden="true">↗</span></button>
+      </form>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="app.js" defer></script>
+  </body>
+</html>

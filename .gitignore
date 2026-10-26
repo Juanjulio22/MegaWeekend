@@ -1,0 +1,11 @@
+node_modules/
+.railway/
+.env
+.env.*
+!.env.example
+data.json
+data.json.tmp
+users.json
+users.json.tmp
+Contraseñas Mega*
+crear_usuario_megaweekend.sql

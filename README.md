@@ -1,26 +1,24 @@
-# MegaWeekend
+# TorneoEnVivo
 
-Plataforma web del torneo MegaWeekend. Los marcadores, las cuentas y la programación se guardan en MySQL; el servidor Node.js publica los cambios en vivo a los navegadores conectados.
+Aplicación web para administrar torneos de vóley. El organizador crea primero el torneo y define sus ramas, categorías, fechas y formato de sets. Después gestiona equipos, grupos, partidos y árbitros; el público consulta los marcadores y los árbitros registran puntos en vivo.
 
-## Accesos
+## Secciones
 
-| Sección | Quién puede entrar | Permisos |
-| --- | --- | --- |
-| Marcadores | Público, sin cuenta | Consultar partidos, resultados, canchas y horarios. |
-| Árbitros | Árbitros registrados | Registrar puntos de partidos en vivo. |
-| Organizador | Cuenta privada de organización | Crear y editar equipos y programación. No puede puntuar. |
+- **Marcadores:** consulta pública de partidos, resultados, canchas, horarios y grupos publicados. Permanece vacía hasta que el organizador crea un torneo.
+- **Mesa de árbitros:** los árbitros registrados pueden actualizar marcadores mientras el partido está en vivo. Los partidos finalizados quedan bloqueados.
+- **Panel organizador:** crea o elimina el torneo, administra equipos e imágenes, partidos, grupos y cuentas de árbitros.
 
-## Preparar MySQL
+## Preparar la base de datos
 
-1. Instala MySQL 8 o superior e inicia MySQL Workbench.
-2. Ejecuta `schema.mysql.sql`. Crea la base `mega_weekend` y sus tablas; el torneo inicia sin equipos ni partidos.
+1. En MySQL Workbench ejecuta `schema.mysql.sql` para crear la base `mega_weekend` y sus tablas.
+2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`. La migración agrega los campos necesarios sin borrar equipos, partidos ni marcadores.
 3. Crea un usuario de aplicación con permisos `SELECT`, `INSERT`, `UPDATE` y `DELETE` sobre `mega_weekend`.
 
-El servidor requiere el esquema antes de arrancar. No guarda contraseñas en texto plano: genera hashes scrypt individuales para árbitros y para la primera cuenta de organizador.
+La base debe estar preparada antes de iniciar el servidor. Las claves de acceso se almacenan como hashes scrypt.
 
 ## Instalar y arrancar en Windows PowerShell
 
-Necesitas Node.js 18 o superior. Desde esta carpeta, instala la dependencia y configura la conexión:
+Desde esta carpeta, instala dependencias y configura MySQL:
 
 ```powershell
 npm install
@@ -28,49 +26,40 @@ $env:MYSQL_HOST = "127.0.0.1"
 $env:MYSQL_PORT = "3306"
 $env:MYSQL_DATABASE = "mega_weekend"
 $env:MYSQL_USER = "megaweekend_app"
-$env:MYSQL_PASSWORD = "CAMBIA_ESTA_CLAVE_DE_MYSQL"
+$env:MYSQL_PASSWORD = "TU_CLAVE_DE_MYSQL"
 $env:TOURNAMENT_ID = "1"
+$env:ORGANIZER_USER = "organizadorMega"
+$env:ORGANIZER_PASSWORD = "UNA_CLAVE_LARGA_DE_ORGANIZADOR"
+$env:REFEREE_INVITE_CODE = "CODIGO_PRIVADO_DE_8_CARACTERES_O_MAS"
+npm.cmd start
 ```
 
-Solo en el primer arranque, configura también la cuenta del organizador. El servidor la crea en MySQL si aún no existe. Después, el inicio de sesión se verifica contra esa fila de `users`.
+Abre `http://localhost:3000`. Entra como organizador y crea el torneo. El formato de sets admite 1, 3 o 5 sets; se mantiene la regla de diferencia mínima de dos puntos. Los partidos se programan en las fechas configuradas para el torneo.
+
+## Modo local de pruebas
+
+Para probar los paneles localmente sin usar el formulario de acceso, detén el servidor y establece estas variables antes de iniciarlo:
 
 ```powershell
-$env:ORGANIZER_USER = "organizadorMega"
-$env:ORGANIZER_PASSWORD = "USA_UNA_CLAVE_LARGA"
-$env:REFEREE_INVITE_CODE = "CODIGO_PRIVADO_PARA_ARBITROS"
-npm start
+$env:TEST_MODE = "1"
+$env:HOST = "127.0.0.1"
+npm.cmd start
 ```
 
-Abre `http://localhost:3000`. El organizador comparte el código de invitación con cada árbitro; ellos crean sus propias cuentas con correo y clave desde la sección Árbitros.
+Este acceso de prueba solo funciona con una base MySQL local y no está disponible en producción. Para árbitros, el panel se habilita después de crear un torneo.
 
-Si ya ejecutaste una versión anterior del esquema, haz primero una copia de seguridad y ejecuta una sola vez `ACTUALIZAR-Y-LIMPIAR-TORNEO.sql` desde Workbench. Ese archivo elimina los partidos, equipos, sets e historial del torneo 1, conserva las cuentas, y añade la separación masculina/femenina y las acciones para quitar o deshacer puntos.
+## Eliminar un torneo
 
-Cada equipo se registra como **Masculino** o **Femenino**. El organizador solo puede programar partidos entre equipos de la misma rama. El tercer set se juega a 15 puntos con diferencia de 2; los dos primeros, a 25.
+En el panel del organizador, **Eliminar torneo** pide confirmación y borra los equipos, partidos, marcadores, grupos y perfiles de árbitros de este torneo. La cuenta del organizador se conserva y puede crear un torneo nuevo. La eliminación no se puede deshacer; haz una copia de seguridad si necesitas conservar esos datos.
 
-Variables de entorno importantes:
+## Variables de entorno
 
-- `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`: conexión MySQL.
-- `ORGANIZER_USER`, `ORGANIZER_PASSWORD`: crean la cuenta inicial si todavía no existe un organizador. La clave no se vuelve a sincronizar después de creada; para cambiarla, se debe implementar recuperación o actualizar su hash de forma segura.
-- `REFEREE_INVITE_CODE`: código privado de registro, mínimo 8 caracteres.
-- `TOURNAMENT_ID`: torneo atendido por esta instancia; por defecto `1`.
-- `HOST` y `PORT`: dirección y puerto web. En local usa `127.0.0.1:3000`; en producción escucha en `0.0.0.0` y respeta el `PORT` del proveedor.
-- `NODE_ENV=production`: activa la cookie `Secure`; úsalo detrás de HTTPS.
-- `TRUST_PROXY=1`: solo al publicar detrás de un proxy confiable.
+- `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`: conexión a MySQL.
+- `ORGANIZER_USER`, `ORGANIZER_PASSWORD`: credenciales de la primera cuenta de organización.
+- `REFEREE_INVITE_CODE`: código privado para registrar árbitros.
+- `TOURNAMENT_ID`: torneo atendido por esta instancia; por defecto es `1`.
+- `HOST` y `PORT`: dirección y puerto del servidor web.
+- `NODE_ENV=production`: activa la cookie segura para HTTPS.
 
-## Datos y sincronización
+Los cambios se guardan en MySQL antes de actualizar a los navegadores conectados.
 
-- `users`: cuentas de árbitros y organizador, con hashes y sales scrypt.
-- `teams`, `matches`, `match_sets`: equipos por rama, programación y marcador actual.
-- `score_events`: historial de puntos agregados, quitados y deshechos con la cuenta del árbitro.
-- Los cambios se confirman en MySQL antes de enviarse a los clientes por eventos SSE.
-- Las sesiones web duran ocho horas y se mantienen en memoria; si se reinicia el proceso, las personas deberán iniciar sesión otra vez.
-
-Si antes usabas `data.json` o `users.json`, esos archivos no se importan automáticamente. El esquema no inserta equipos ni partidos de demostración.
-
-## Logo
-
-El archivo `logo.png` contiene la imagen del torneo. `index.html` la muestra junto al nombre MegaWeekend.
-
-## Publicar en internet
-
-Consulta [`PUBLICAR-EN-INTERNET.md`](PUBLICAR-EN-INTERNET.md) para desplegar el servidor y MySQL en Railway, configurar las variables privadas, importar el esquema y obtener una dirección HTTPS pública. Mantén una sola instancia mientras las sesiones y la difusión SSE estén en memoria.

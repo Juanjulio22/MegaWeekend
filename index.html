@@ -5,21 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0b0f14" />
     <meta name="color-scheme" content="dark" />
-    <meta name="description" content="MegaWeekend: marcadores en vivo, mesa de árbitros y programación de torneos de vóley." />
-    <title>MegaWeekend — Torneos de vóley en vivo</title>
+    <meta name="description" content="TorneoEnVivo: marcadores en vivo, mesa de árbitros y programación de torneos de vóley." />
+    <title>TorneoEnVivo — Torneos de vóley</title>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="auth.css" />
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="#inicio" aria-label="MegaWeekend, inicio" data-view="public">
-        <img class="brand-logo" src="logo.png" alt="" width="48" height="48" />
-        <span class="brand-name">MegaWeekend</span>
+      <a class="brand" href="#inicio" aria-label="TorneoEnVivo, inicio" data-view="public">
+        <span class="brand-name">TorneoEnVivo</span>
       </a>
       <nav class="main-nav" aria-label="Navegación principal">
         <button class="nav-link active" data-view="public">Marcadores</button>
-        <button class="nav-link" data-view="referee" data-private="referee">Árbitros <span class="nav-lock" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg></span></button>
-        <button class="nav-link" data-view="admin" data-private="admin">Organizador <span class="nav-lock" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg></span></button>
+        <button class="nav-link" data-view="referee" data-private="referee">Mesa de árbitros <span class="nav-lock" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg></span></button>
+        <button class="nav-link" data-view="admin" data-private="admin">Panel organizador <span class="nav-lock" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg></span></button>
       </nav>
       <div class="topbar-right">
         <span class="live-indicator"><i></i> EN JUEGO</span>
@@ -34,26 +33,36 @@
           <div class="hero-copy">
             <p class="eyebrow"><span class="eyebrow-line"></span> FIN DE SEMANA DE COMPETENCIA</p>
             <h1>El torneo se vive<br /><em>punto a punto.</em></h1>
-            <p class="hero-description">Sigue cada partido de MegaWeekend en tiempo real. Encuentra los marcadores, la programación y la cancha de cada encuentro, sin crear ninguna cuenta.</p>
+            <p class="hero-description">Marcadores en vivo, partidos y tablas de equipos en un solo lugar.</p>
             <div class="hero-actions">
               <a class="button button-primary" href="#marcadores">Ver marcadores <span aria-hidden="true">↓</span></a>
               <button class="button button-ghost" data-view="referee">Acceso árbitros <span aria-hidden="true">↗</span></button>
             </div>
-          </div>
-          <div class="hero-art" aria-label="Ilustración de una cancha de vóley de noche" role="img">
-            <div class="art-sun"></div><div class="court-lines"><i></i><i></i><i></i><i></i><b></b></div>
-            <div class="art-ball"><span></span><span></span><span></span></div>
-            <div class="art-caption"><span>01 / 04</span><b>JUEGA CON TODO</b></div>
+            <div id="test-access" class="test-access" hidden>
+              <p><strong>Modo de pruebas local</strong><span>Elige el panel que quieres revisar. No necesitas iniciar sesión.</span></p>
+              <div><button class="button button-ghost" type="button" data-test-role="admin">Probar organizador</button><button class="button button-ghost" type="button" data-test-role="referee">Probar árbitro</button></div>
+            </div>
           </div>
         </div>
 
+        <div id="public-empty-state" class="empty-state tournament-empty-state" hidden><span>🏐</span><h3>El organizador aún no ha creado un torneo</h3><p>Cuando esté listo, aquí aparecerán los marcadores, los equipos y las jornadas.</p></div>
+        <div id="public-tournament-content">
         <div class="section-heading" id="marcadores">
           <div><p class="eyebrow">LA JORNADA</p><h2>Marcadores <span class="heading-count" id="match-count">0</span></h2></div>
           <div class="filter-groups">
-            <div class="category-pills" role="group" aria-label="Filtrar por rama">
-              <button class="category-pill selected" data-category-filter="all">Todas las ramas</button>
-              <button class="category-pill" data-category-filter="masculino">Masculino</button>
-              <button class="category-pill" data-category-filter="femenino">Femenino</button>
+            <div class="category-pills" role="group" aria-label="Filtrar por categoría">
+              <button class="category-pill selected" data-category-filter="all">Todas</button>
+              <button class="category-pill" data-category-filter="mini">Mini</button>
+              <button class="category-pill" data-category-filter="infantil">Infantil</button>
+              <button class="category-pill" data-category-filter="menores">Menores</button>
+              <button class="category-pill" data-category-filter="juvenil">Juvenil</button>
+              <button class="category-pill" data-category-filter="mayores">Mayores</button>
+            </div>
+            <div class="category-pills branch-pills" role="group" aria-label="Filtrar por rama">
+              <button class="category-pill selected" data-branch-filter="all">Ambas ramas</button>
+              <button class="category-pill" data-branch-filter="masculino">Masculina</button>
+              <button class="category-pill" data-branch-filter="femenino">Femenina</button>
+              <button class="category-pill" data-branch-filter="mixto">Mixto</button>
             </div>
             <div class="filter-pills" role="group" aria-label="Filtrar por estado del partido">
               <button class="filter-pill selected" data-filter="all">Todos</button>
@@ -63,6 +72,10 @@
             </div>
           </div>
         </div>
+        <section id="public-groups" class="public-groups" hidden>
+          <div class="section-heading groups-public-heading"><div><p class="eyebrow">DISTRIBUCIÓN OFICIAL</p><h2>Grupos publicados</h2></div></div>
+          <div id="public-group-list" class="public-group-grid"></div>
+        </section>
         <div class="content-layout">
           <div>
             <div id="match-grid" class="match-grid"></div>
@@ -74,6 +87,7 @@
             <div id="court-list" class="court-list"></div>
             <div class="sidebar-note"><span>✳</span><p>Los marcadores se actualizan mientras se juega cada partido.</p></div>
           </aside>
+        </div>
         </div>
       </section>
 
@@ -87,7 +101,7 @@
             <div class="panel-heading"><div><p class="eyebrow">ENCUENTRO ASIGNADO</p><h2>Marcador en vivo</h2></div><label class="select-wrap"><span class="sr-only">Seleccionar partido</span><select id="ref-match-select"></select><span aria-hidden="true">⌄</span></label></div>
             <div id="ref-scoreboard"></div>
           </section>
-          <aside class="ref-help panel"><span class="help-icon">＋</span><p class="eyebrow">CONTROL DE PUNTOS</p><h3>Un toque,<br />un punto.</h3><p>Suma o quita puntos a cualquier equipo. Si te equivocas, deshaz el último cambio; el público verá la corrección al instante.</p><div class="help-rule"></div><div class="rule-row"><span>Sets</span><b>Al mejor de 3</b></div><div class="rule-row"><span>Set regular</span><b>25 puntos · diferencia de 2</b></div><div class="rule-row"><span>Set decisivo</span><b>15 puntos · diferencia de 2</b></div></aside>
+          <aside class="ref-help panel"><span class="help-icon">＋</span><p class="eyebrow">CONTROL DE PUNTOS</p><h3>Un toque,<br />un punto.</h3><p>Durante el partido en vivo puedes sumar, quitar o deshacer un punto. Al finalizar, el marcador se cierra y ya no admite cambios.</p><div class="help-rule"></div><div class="rule-row"><span>Sets</span><b>Definidos por jornada</b></div><div class="rule-row"><span>Puntos</span><b>Configurados por set</b></div><div class="rule-row"><span>Desempate</span><b>Diferencia de 2</b></div></aside>
         </div>
       </section>
 
@@ -96,20 +110,47 @@
           <div><p class="eyebrow"><span class="eyebrow-line"></span> CENTRO DE ORGANIZACIÓN</p><h1>Todo listo para <em>jugar.</em></h1><p>Gestiona los equipos y mantén al día la programación del torneo.</p></div>
           <div class="workspace-badge admin-badge"><span class="badge-dot"></span> SOLO ORGANIZADOR</div>
         </div>
+        <section id="tournament-setup-panel" class="panel tournament-setup-panel" hidden>
+          <div class="panel-heading"><div><p class="eyebrow">PRIMER PASO</p><h2>Crear un torneo</h2><p class="sidebar-intro">Configura los datos generales. Después podrás agregar equipos, programar partidos y organizar grupos.</p></div></div>
+          <form id="tournament-setup-form" class="tournament-setup-form">
+            <label>Nombre del torneo<input name="name" maxlength="100" required placeholder="Ej. Copa de Vóley 2026" /></label>
+            <fieldset class="setup-choice-group"><legend>Ramas que tendrá el torneo</legend><div class="setup-choice-grid">
+              <label><input type="checkbox" name="branches" value="masculino" /> Masculino</label><label><input type="checkbox" name="branches" value="femenino" /> Femenino</label><label><input type="checkbox" name="branches" value="mixto" /> Mixto</label>
+            </div></fieldset>
+            <fieldset class="setup-choice-group"><legend>Categorías por edad</legend><div class="setup-choice-grid">
+              <label><input type="checkbox" name="ageCategories" value="mini" /> Mini</label><label><input type="checkbox" name="ageCategories" value="infantil" /> Infantil</label><label><input type="checkbox" name="ageCategories" value="menores" /> Menores</label><label><input type="checkbox" name="ageCategories" value="juvenil" /> Juvenil</label><label><input type="checkbox" name="ageCategories" value="mayores" /> Mayores</label>
+            </div></fieldset>
+            <fieldset class="setup-choice-group"><legend>Días del torneo</legend><div class="setup-date-row"><label for="tournament-day-input">Agregar fecha<input id="tournament-day-input" type="date" /></label><button id="add-tournament-day" class="button button-ghost" type="button">Agregar día</button></div><div id="tournament-day-list" class="tournament-day-list"></div></fieldset>
+            <div class="setup-format-row"><label>Formato de partidos<select name="setsCount"><option value="1">1 set</option><option value="3" selected>Al mejor de 3 sets</option><option value="5">Al mejor de 5 sets</option></select></label></div>
+            <div id="setup-set-targets" class="set-config-fields setup-set-targets"></div>
+            <p class="form-hint">El formato de marcador admite 1, 3 o 5 sets para conservar las reglas actuales de desempate.</p>
+            <p id="tournament-setup-error" class="auth-error" role="alert" hidden></p>
+            <button class="button button-primary form-submit" type="submit">Crear torneo</button>
+          </form>
+        </section>
+        <div id="admin-workspace" hidden>
         <div class="admin-tabs" role="tablist" aria-label="Secciones de organización">
-          <button class="admin-tab selected" data-admin-tab="schedule">Programación <span id="admin-match-count">0</span></button>
+          <button class="admin-tab selected" data-admin-tab="schedule">Partidos <span id="admin-match-count">0</span></button>
           <button class="admin-tab" data-admin-tab="teams">Equipos <span id="admin-team-count">0</span></button>
+          <button class="admin-tab" data-admin-tab="groups">Jornada y grupos</button>
+          <button class="admin-tab" data-admin-tab="referees">Cuentas de árbitros</button>
         </div>
         <section id="admin-schedule" class="admin-view">
           <div class="admin-columns">
             <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">JORNADA</p><h2>Partidos programados</h2></div><span class="quiet-tag">EDITABLE</span></div><div id="admin-match-list" class="admin-match-list"></div></div>
             <form id="add-match-form" class="panel add-form">
               <p class="eyebrow">NUEVO ENCUENTRO</p><h2>Agregar partido</h2>
-              <label>Rama<select name="category" required><option value="masculino">Masculino</option><option value="femenino">Femenino</option></select></label>
+              <label>Categoría<select name="category" required></select></label>
               <label>Equipo local<select name="teamA" required></select></label>
               <label>Equipo visitante<select name="teamB" required></select></label>
+              <label>Etapa<select name="round" required><option value="group">Fase de grupos</option><option value="round_of_16">Octavos de final</option><option value="quarterfinal">Cuartos de final</option><option value="semifinal">Semifinal</option><option value="third_place">Tercer puesto</option><option value="final">Final</option></select></label>
               <label>Cancha<input name="court" required maxlength="45" placeholder="Ej. Cancha Central" /></label>
+              <label>Fecha<select name="date" required></select></label>
               <label>Hora<input name="time" type="time" required value="14:00" /></label>
+              <label>Duración estimada (minutos)<input name="durationMinutes" type="number" min="15" max="600" value="120" required /></label>
+              <label>Formato<select name="setsCount"><option value="1">Un set</option><option value="3" selected>Al mejor de 3 sets</option><option value="5">Al mejor de 5 sets</option></select></label>
+              <div id="match-set-targets" class="set-config-fields"></div>
+              <p class="form-hint">Según la hora de Colombia, pasa a «En vivo» al comenzar y a «Finalizado» al cumplirse la duración estimada. Puedes cambiar el estado manualmente desde la programación.</p>
               <button class="button button-primary form-submit" type="submit">+ Agregar a la jornada</button>
             </form>
           </div>
@@ -118,18 +159,48 @@
           <div class="admin-columns teams-columns">
             <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">PARTICIPANTES</p><h2>Equipos del torneo</h2></div><span class="quiet-tag">EDITABLE</span></div><div id="admin-team-list" class="admin-team-list"></div></div>
             <form id="add-team-form" class="panel add-form">
-              <p class="eyebrow">NUEVO EQUIPO</p><h2>Sumar un equipo</h2><label>Nombre del equipo<input name="name" required maxlength="40" placeholder="Ej. Las Panteras" /></label><label>Rama<select name="category" required><option value="masculino">Masculino</option><option value="femenino">Femenino</option></select></label><p class="form-hint">Cada equipo y partido pertenece a una rama. Solo se pueden enfrentar equipos de la misma rama.</p><button class="button button-primary form-submit" type="submit">+ Agregar equipo</button>
+              <p class="eyebrow">NUEVO EQUIPO</p><h2>Sumar un equipo</h2><label>Nombre del equipo<input name="name" required maxlength="40" placeholder="Ej. Las Panteras" /></label><label>Categoría<select name="category" required></select></label><label>Imagen del equipo (opcional)<input name="image" type="file" accept="image/png,image/jpeg,image/webp" /></label><p class="form-hint">La imagen se optimiza y queda guardada en la base de datos.</p><button class="button button-primary form-submit" type="submit">+ Agregar equipo</button>
             </form>
           </div>
         </section>
+        <section id="admin-groups" class="admin-view" hidden>
+          <div class="groups-workspace">
+            <section class="panel groups-manager">
+              <div class="panel-heading"><div><p class="eyebrow">GRUPOS POR CATEGORÍA</p><h2>Configurar jornada y grupos</h2><p class="sidebar-intro">Elige la jornada, los equipos participantes y la cantidad de grupos. El formato de juego se define al crear el torneo.</p></div><span id="groups-publication-state" class="quiet-tag">SIN PUBLICAR</span></div>
+              <form id="group-config-form" class="group-config-form">
+                <div class="group-config-grid">
+                  <label>Jornada o descripción<input name="sessionName" maxlength="140" required placeholder="Ej. Cuadrangular del domingo" /></label>
+                  <label>Fecha de la jornada<select name="sessionDate" required></select></label>
+                  <label>Categoría por edad<select name="ageCategory" required></select></label>
+                  <label>Rama<select name="branch" required></select></label>
+                  <label>Equipos participantes<input id="group-team-count" type="number" value="0" readonly aria-label="Cantidad de equipos participantes seleccionados" /></label>
+                  <label>Cantidad de grupos<input name="groupCount" type="number" min="1" max="16" value="2" required /></label>
+                </div>
+                <fieldset class="participant-picker"><legend>Selecciona los equipos que jugarán</legend><div id="group-team-selection" class="group-team-selection"></div></fieldset>
+                <div class="group-actions group-config-actions"><button id="save-group-config" class="button button-ghost" type="button">Guardar datos de jornada</button><button id="generate-groups" class="button button-primary" type="button">Crear grupos al azar</button></div>
+              </form>
+              <p class="form-hint">Puedes guardar un borrador incompleto. La publicación exige que todos los equipos elegidos estén asignados una sola vez.</p>
+            </section>
+            <section class="panel group-tables-panel">
+              <div class="panel-heading"><div><p class="eyebrow">DISTRIBUCIÓN</p><h2>Equipos por grupo</h2><p class="sidebar-intro">Usa la columna “Grupo” para mover un equipo sin duplicarlo.</p></div></div>
+              <div id="admin-groups-list" class="admin-groups-list"></div>
+              <div class="group-actions"><button id="save-groups-draft" class="button button-ghost" type="button">Guardar distribución</button><button id="publish-groups" class="button button-primary" type="button">Publicar grupos</button><button id="delete-group-publication" class="button button-danger" type="button">Retirar publicación</button></div>
+            </section>
+          </div>
+        </section>
+        <section id="admin-referees" class="admin-view" hidden>
+          <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">CUENTAS Y ACCESOS</p><h2>Perfiles de árbitros</h2><p class="sidebar-intro">Desactivar conserva el historial de puntos registrado por cada árbitro.</p></div><button id="refresh-referees" class="button button-ghost" type="button">Actualizar lista</button></div><div id="admin-referee-list" class="admin-referee-list"></div></div>
+        </section>
         <div class="workspace-note"><span>ⓘ</span> Los cambios se guardan en el servidor y se reflejan al instante en los marcadores públicos.</div>
+        <div class="tournament-reset-row"><p>Al eliminar el torneo se borran sus equipos, partidos, marcadores, grupos y perfiles de árbitro.</p><button id="delete-tournament" class="button button-danger" type="button">Eliminar torneo</button></div>
+        </div>
       </section>
     </main>
 
     <footer class="footer">
       <div class="footer-main">
         <div class="footer-about">
-          <a class="brand footer-brand" href="#inicio" aria-label="MegaWeekend, inicio" data-view="public"><img class="brand-logo" src="logo.png" alt="" width="48" height="48" /><span class="brand-name">MegaWeekend</span></a>
+          <a class="brand footer-brand" href="#inicio" aria-label="TorneoEnVivo, inicio" data-view="public"><span class="brand-name">TorneoEnVivo</span></a>
           <p>Plataforma de gestión de torneos de vóley: marcadores en vivo para el público, mesa de control para árbitros y programación para organizadores.</p>
         </div>
         <nav class="footer-links" aria-label="Pie de página">
@@ -140,7 +211,7 @@
         </nav>
       </div>
       <div class="footer-bottom">
-        <p>© <span id="footer-year">2026</span> MEGAWEEKEND <span>·</span> EL JUEGO NOS UNE</p>
+        <p>© TORNEOENVIVO <span>·</span> EL JUEGO NOS UNE</p>
         <a href="#inicio" class="back-top" data-view="public">VOLVER ARRIBA ↑</a>
       </div>
     </footer>
@@ -148,7 +219,7 @@
     <div id="auth-modal" class="auth-overlay" hidden>
       <form id="auth-form" class="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title" data-role="referee" data-mode="login">
         <button type="button" id="auth-close" class="auth-close" aria-label="Cerrar">×</button>
-        <span class="auth-mark">MW</span><p class="eyebrow" id="auth-eyebrow">ACCESO EXCLUSIVO</p>
+        <span class="auth-mark">TV</span><p class="eyebrow" id="auth-eyebrow">ACCESO EXCLUSIVO</p>
         <h2 id="auth-title">Ingresar</h2><p id="auth-description" class="auth-description"></p>
         <div id="auth-tabs" class="auth-tabs" role="tablist" aria-label="Tipo de acceso" hidden>
           <button type="button" role="tab" data-auth-mode="login" class="selected">Ingresar</button>
@@ -168,3 +239,4 @@
     <script src="app.js" defer></script>
   </body>
 </html>
+

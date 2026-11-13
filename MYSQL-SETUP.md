@@ -1,25 +1,25 @@
 # Crear y conectar MySQL
 
-## 1. Crear las tablas
+## 1. Crear o actualizar las tablas
 
-En MySQL Workbench, conéctate a tu servidor, abre `schema.mysql.sql` y ejecútalo con el botón del rayo. Refresca **Schemas** y confirma que aparezca `mega_weekend`. El torneo queda vacío: agrega primero los equipos masculinos y femeninos desde la web.
+Para una base nueva, conéctate en MySQL Workbench, abre `schema.mysql.sql` y ejecútalo. Crea la base `mega_weekend` con las tablas de usuarios, torneos, equipos, partidos, sets, grupos e historial de marcadores.
 
-El esquema incluye usuarios, torneo, equipos, partidos, sets e historial de puntos. También inserta el torneo y los partidos de demostración.
+Si ya tienes una base de una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`. La migración agrega los campos nuevos y conserva los registros actuales. No vuelvas a importar el esquema inicial sobre tu base existente.
 
-## 2. Crear un usuario para la aplicación
+## 2. Usuario de la aplicación
 
-En Workbench, ejecuta con una clave propia (no uses literalmente `CAMBIA_ESTA_CLAVE`):
+En Workbench crea el usuario con una clave propia:
 
 ```sql
 CREATE USER 'megaweekend_app'@'127.0.0.1' IDENTIFIED BY 'CAMBIA_ESTA_CLAVE';
 GRANT SELECT, INSERT, UPDATE, DELETE ON mega_weekend.* TO 'megaweekend_app'@'127.0.0.1';
 ```
 
-No configures el servidor con la cuenta `root`.
+No uses la cuenta `root` para el servidor web.
 
-## 3. Conectar el servidor
+## 3. Iniciar TorneoEnVivo
 
-Abre PowerShell en la carpeta del proyecto y ejecuta:
+Abre PowerShell dentro de la carpeta del proyecto y configura la conexión:
 
 ```powershell
 npm install
@@ -32,15 +32,12 @@ $env:TOURNAMENT_ID = "1"
 $env:ORGANIZER_USER = "organizadorMega"
 $env:ORGANIZER_PASSWORD = "UNA_CLAVE_LARGA_DE_ORGANIZADOR"
 $env:REFEREE_INVITE_CODE = "CODIGO_PRIVADO_PARA_ARBITROS"
-npm start
+npm.cmd start
 ```
 
-La primera vez que arranca, el servidor crea la cuenta de organizador en MySQL usando `ORGANIZER_USER` y `ORGANIZER_PASSWORD`, siempre que no haya otra cuenta de organizador. Los árbitros se registran desde la web con el código de invitación; su nombre, correo y hash scrypt quedan en `users`.
+Abre `http://localhost:3000` e ingresa al panel del organizador. Al crear el torneo defines el nombre, las ramas y categorías, los días y el formato de juego. Después se habilitan las vistas del público y los árbitros.
 
-Abre `http://localhost:3000`. Desde ese momento, partidos y equipos se leen y guardan en MySQL, y cada punto se almacena también en `score_events` antes de actualizar a los navegadores conectados.
+Para revisar el sistema en modo de pruebas local, detén el servidor y antes de iniciarlo configura `$env:TEST_MODE = "1"` y `$env:HOST = "127.0.0.1"`. El modo de prueba solo funciona con MySQL local.
 
-Si esta base ya existía, haz una copia de seguridad y ejecuta una sola vez `ACTUALIZAR-Y-LIMPIAR-TORNEO.sql` con una cuenta administradora de MySQL. Elimina los equipos, partidos y marcadores anteriores del torneo 1 y actualiza las tablas para las ramas masculina y femenina y para corregir puntos.
+No compartas ni publiques las contraseñas de MySQL.
 
-## Importante
-
-El servidor necesita que hayas ejecutado primero `schema.mysql.sql`. Los datos previos de `data.json` y `users.json` no se importan automáticamente; el esquema crea datos de demostración. No compartas contraseñas de MySQL en chats ni las publiques en Git.

@@ -1,4 +1,7 @@
--- Migracion para una base mega_weekend que ya existia antes de la separacion por rama.
+-- ADVERTENCIA: este archivo es una limpieza destructiva y elimina equipos, partidos,
+-- sets e historial del torneo 1. NO lo ejecutes para actualizar la aplicación.
+-- Para conservar los datos y agregar las funciones nuevas, usa MIGRATION-REQUERIMIENTOS.sql.
+-- Migracion antigua para una base mega_weekend previa a la separación por rama.
 -- ADVERTENCIA: elimina los partidos, sets, historial de puntos y equipos del torneo 1.
 -- Conserva las cuentas de usuarios y el registro del torneo. Haz una copia de seguridad antes.
 -- Ejecuta este archivo una sola vez desde MySQL Workbench con una cuenta administradora.
@@ -24,3 +27,5 @@ DELETE FROM teams WHERE tournament_id = 1;
 -- Verificacion: ambas consultas deben devolver 0.
 SELECT COUNT(*) AS equipos_restantes FROM teams WHERE tournament_id = 1;
 SELECT COUNT(*) AS partidos_restantes FROM matches WHERE tournament_id = 1;
+
+

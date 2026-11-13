@@ -1,8 +1,8 @@
 {
-  "name": "megaweekend-tournament",
+  "name": "torneoenvivo",
   "version": "1.0.0",
   "private": true,
-  "description": "Marcadores en vivo de MegaWeekend con almacenamiento MySQL",
+  "description": "Marcadores en vivo de TorneoEnVivo con almacenamiento MySQL",
   "scripts": {
     "start": "node server.js"
   },
@@ -10,3 +10,5 @@
     "mysql2": "^3.24.6"
   }
 }
+
+

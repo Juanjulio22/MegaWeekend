@@ -24,3 +24,4 @@
 .auth-submit{width:100%;margin-top:16px;justify-content:space-between}
 .auth-dialog[data-role=admin] .auth-submit{background:var(--amber);box-shadow:0 8px 24px -10px rgba(255,204,0,.55)}
 @media(max-width:600px){.logout-button{font-size:8px;padding:7px 9px}}
+

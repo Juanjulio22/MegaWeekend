@@ -1,4 +1,4 @@
--- Esquema inicial de MegaWeekend para MySQL 8+
+-- Esquema inicial de TorneoEnVivo para MySQL 8+
 -- Ejecutar este archivo en MySQL Workbench o con el cliente mysql.
 -- No contiene contraseñas: el servidor debe guardar hashes scrypt y nunca claves en texto plano.
 
@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS tournaments (
   name VARCHAR(100) NOT NULL,
   slug VARCHAR(120) NOT NULL,
   description VARCHAR(500) NULL,
+  setup_complete BOOLEAN NOT NULL DEFAULT FALSE,
+  selected_branches JSON NULL,
+  age_categories JSON NULL,
+  tournament_days JSON NULL,
+  sets_count TINYINT UNSIGNED NOT NULL DEFAULT 3,
+  points_set_1 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  points_set_2 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  points_set_3 SMALLINT UNSIGNED NOT NULL DEFAULT 15,
+  points_set_4 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  points_set_5 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
   time_zone VARCHAR(64) NOT NULL DEFAULT 'America/Bogota',
   status ENUM('planned', 'active', 'completed') NOT NULL DEFAULT 'planned',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -53,7 +63,8 @@ CREATE TABLE IF NOT EXISTS teams (
   id VARCHAR(80) NOT NULL,
   tournament_id BIGINT UNSIGNED NOT NULL,
   name VARCHAR(40) NOT NULL,
-  category ENUM('masculino', 'femenino') NOT NULL,
+  category VARCHAR(32) NOT NULL,
+  image_data LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -72,6 +83,15 @@ CREATE TABLE IF NOT EXISTS matches (
   scheduled_date DATE NULL,
   scheduled_time TIME NOT NULL,
   status ENUM('scheduled', 'live', 'final') NOT NULL DEFAULT 'scheduled',
+  status_override BOOLEAN NOT NULL DEFAULT FALSE,
+  round VARCHAR(32) NOT NULL DEFAULT 'group',
+  duration_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 120,
+  sets_count TINYINT UNSIGNED NOT NULL DEFAULT 3,
+  points_set_1 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  points_set_2 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  points_set_3 SMALLINT UNSIGNED NOT NULL DEFAULT 15,
+  points_set_4 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  points_set_5 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -96,9 +116,50 @@ CREATE TABLE IF NOT EXISTS match_sets (
   is_current BOOLEAN NOT NULL DEFAULT FALSE,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (match_id, set_number),
-  CONSTRAINT chk_match_sets_number CHECK (set_number BETWEEN 1 AND 3),
+  CONSTRAINT chk_match_sets_number CHECK (set_number BETWEEN 1 AND 5),
   CONSTRAINT chk_match_sets_points CHECK (points_a <= 99 AND points_b <= 99),
   CONSTRAINT fk_match_sets_match FOREIGN KEY (match_id) REFERENCES matches (id)
+    ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Configuración de jornada por categoría, con borrador independiente de la publicación.
+CREATE TABLE IF NOT EXISTS tournament_group_configurations (
+  tournament_id BIGINT UNSIGNED NOT NULL,
+  publication_state ENUM('draft', 'published') NOT NULL,
+  category VARCHAR(32) NOT NULL,
+  tournament_name VARCHAR(100) NOT NULL,
+  session_name VARCHAR(140) NOT NULL DEFAULT '',
+  session_date DATE NULL,
+  team_ids JSON NOT NULL,
+  group_count TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  sets_count TINYINT UNSIGNED NOT NULL DEFAULT 3,
+  points_set_1 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  points_set_2 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  points_set_3 SMALLINT UNSIGNED NOT NULL DEFAULT 15,
+  points_set_4 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  points_set_5 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (tournament_id, publication_state, category),
+  CONSTRAINT fk_group_config_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments (id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT chk_group_config_sets CHECK (sets_count IN (1, 3, 5)),
+  CONSTRAINT chk_group_config_groups CHECK (group_count BETWEEN 1 AND 16)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Distribución de grupos separada entre borrador y publicación.
+-- Los cambios del borrador no alteran los grupos que ve el público.
+CREATE TABLE IF NOT EXISTS tournament_group_assignments (
+  tournament_id BIGINT UNSIGNED NOT NULL,
+  publication_state ENUM('draft', 'published') NOT NULL,
+  team_id VARCHAR(80) NOT NULL,
+  category VARCHAR(32) NOT NULL,
+  group_name VARCHAR(60) NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (tournament_id, publication_state, team_id),
+  KEY ix_group_assignments_public (tournament_id, publication_state, category, group_name),
+  CONSTRAINT fk_group_assignments_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments (id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_group_assignments_team FOREIGN KEY (team_id) REFERENCES teams (id)
     ON UPDATE CASCADE ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -123,11 +184,13 @@ CREATE TABLE IF NOT EXISTS score_events (
   CONSTRAINT fk_score_events_referee FOREIGN KEY (referee_user_id) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_score_events_reversed_event FOREIGN KEY (reversed_event_id) REFERENCES score_events (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT
+    ON UPDATE CASCADE ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Torneo inicial. owner_user_id queda NULL hasta que el servidor cree la cuenta del organizador.
 INSERT IGNORE INTO tournaments (id, owner_user_id, name, slug, description, time_zone, status)
-VALUES (1, NULL, 'MegaWeekend', 'mega-weekend', 'Torneo de voleibol', 'America/Bogota', 'active');
+VALUES (1, NULL, 'Torneo pendiente', 'torneo-envivo', 'Torneo de voleibol', 'America/Bogota', 'planned');
 
 -- El torneo inicia sin equipos ni partidos; el organizador los agrega desde la web.
+
+

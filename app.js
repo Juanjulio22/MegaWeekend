@@ -1,5 +1,8 @@
 (function () {
-  const initialData = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25] } };
+  const DEFAULT_RANKING_CRITERIA = ['performance', 'sets', 'points'];
+  const RANKING_LABELS = { performance: 'Rendimiento', sets: 'Coeficiente de sets', points: 'Coeficiente de puntos' };
+  const ROUND_ORDER = ['group', 'play_in', 'round_of_32', 'round_of_16', 'quarterfinal', 'semifinal', 'third_place', 'final'];
+  const initialData = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25], bracketSettings: { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA } } };
 
   // Textos de la ventana de acceso. El organizador solo puede ingresar; los árbitros pueden ingresar o crear cuenta.
   const AUTH_COPY = {
@@ -21,9 +24,12 @@
   let activeFilter = 'all';
   let activeCategory = 'all';
   let activeBranch = 'all';
+  let adminScheduleCategory = 'all';
+  let bracketFormCategory = '';
   let adminGroupAssignments = [];
   let adminGroupConfigurations = [];
   let adminReferees = [];
+  let organizerAccountBusy = false;
   let testMode = false;
   let configBusy = false;
   let tournamentSetupBusy = false;
@@ -125,7 +131,7 @@
     return age === 'legacy' ? branch : categoryFromParts(age, branch);
   }
   function roundLabel(round) {
-    return ({ group: 'Fase de grupos', round_of_16: 'Octavos', quarterfinal: 'Cuartos', semifinal: 'Semifinal', third_place: 'Tercer puesto', final: 'Final' })[round] || 'Fase de grupos';
+    return ({ group: 'Fase de grupos', play_in: 'Ronda preliminar', round_of_32: 'Dieciseisavos', round_of_16: 'Octavos', quarterfinal: 'Cuartos', semifinal: 'Semifinal', third_place: 'Tercer puesto', final: 'Final' })[round] || 'Fase de grupos';
   }
   function shortDate(date) { return date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date.split('-').reverse().join('/') : 'Fecha pendiente'; }
   function teamBadge(teamId, alt = false) {
@@ -181,6 +187,235 @@
     </article>`;
   }
 
+  function compareRatioDescending(aWon, aLost, bWon, bLost) {
+    const aInfinite = aLost === 0 && aWon > 0;
+    const bInfinite = bLost === 0 && bWon > 0;
+    if (aInfinite || bInfinite) return aInfinite === bInfinite ? 0 : aInfinite ? 1 : -1;
+    const aRatio = aLost === 0 ? 0 : aWon / aLost;
+    const bRatio = bLost === 0 ? 0 : bWon / bLost;
+    if (aRatio === bRatio) return 0;
+    return aRatio > bRatio ? -1 : 1;
+  }
+
+  function rankingCriteriaForCategory(category) {
+    const bracket = (data.brackets || []).find(item => item.category === category);
+    const criteria = bracket?.rankingCriteria || bracket?.schedule?.rankingCriteria || data.tournamentSettings?.bracketSettings?.rankingCriteria;
+    return Array.isArray(criteria) && criteria.length === 3 && new Set(criteria).size === 3
+      && criteria.every(item => Object.hasOwn(RANKING_LABELS, item)) ? criteria : [...DEFAULT_RANKING_CRITERIA];
+  }
+
+  function compareStandingsRows(a, b, criteria) {
+    for (const item of criteria) {
+      let result = 0;
+      if (item === 'performance') result = (b.played ? b.points / b.played : 0) - (a.played ? a.points / a.played : 0);
+      else if (item === 'sets') result = compareRatioDescending(a.setsWon, a.setsLost, b.setsWon, b.setsLost);
+      else if (item === 'points') result = compareRatioDescending(a.ralliesWon, a.ralliesLost, b.ralliesWon, b.ralliesLost);
+      if (result) return result;
+    }
+    return a.name.localeCompare(b.name, 'es');
+  }
+
+  function groupStandings(group) {
+    const rows = new Map(group.teams.map(team => [team.id, {
+      ...team, played: 0, wins: 0, losses: 0, points: 0,
+      setsWon: 0, setsLost: 0, ralliesWon: 0, ralliesLost: 0, scorelines: {}
+    }]));
+    const groupMatches = data.matches.filter(match => match.round === 'group' && match.category === group.category
+      && match.status === 'final' && match.sets?.length);
+    for (const match of groupMatches) {
+      const teamA = rows.get(match.teamA), teamB = rows.get(match.teamB);
+      if (!teamA || !teamB) continue;
+      const wonA = match.sets.filter(set => Number(set[0]) > Number(set[1])).length;
+      const wonB = match.sets.filter(set => Number(set[1]) > Number(set[0])).length;
+      if (wonA === wonB) continue;
+      const ralliesA = match.sets.reduce((sum, set) => sum + Number(set[0]), 0);
+      const ralliesB = match.sets.reduce((sum, set) => sum + Number(set[1]), 0);
+      const maxSets = Number(match.setsCount || data.tournamentSettings?.setsCount || 3);
+      const loserReachedDecidingSet = match.sets.length === maxSets && Math.min(wonA, wonB) > 0;
+      for (const row of [teamA, teamB]) row.played++;
+      teamA.setsWon += wonA; teamA.setsLost += wonB;
+      teamB.setsWon += wonB; teamB.setsLost += wonA;
+      teamA.ralliesWon += ralliesA; teamA.ralliesLost += ralliesB;
+      teamB.ralliesWon += ralliesB; teamB.ralliesLost += ralliesA;
+      const resultA = `${wonA}-${wonB}`, resultB = `${wonB}-${wonA}`;
+      teamA.scorelines[resultA] = (teamA.scorelines[resultA] || 0) + 1;
+      teamB.scorelines[resultB] = (teamB.scorelines[resultB] || 0) + 1;
+      if (wonA > wonB) {
+        teamA.wins++; teamA.points += 2;
+        teamB.losses++; if (loserReachedDecidingSet) teamB.points++;
+      } else {
+        teamB.wins++; teamB.points += 2;
+        teamA.losses++; if (loserReachedDecidingSet) teamA.points++;
+      }
+    }
+    return [...rows.values()].sort((a, b) => compareStandingsRows(a, b, rankingCriteriaForCategory(group.category)));
+  }
+
+  function renderGroupStandings(group) {
+    const coefficient = (won, lost, played) => !played ? '—' : lost === 0 ? '∞' : (won / lost).toFixed(3);
+    const standings = groupStandings(group);
+    const scorelines = [...new Set(standings.flatMap(row => Object.keys(row.scorelines)))];
+    const observedFormats = data.matches.filter(match => match.round === 'group' && match.category === group.category)
+      .map(match => Number(match.setsCount || 3));
+    const maxSets = Math.max(1, ...observedFormats);
+    const standardLines = maxSets === 5 ? ['3-0', '3-1', '3-2', '2-3', '1-3', '0-3']
+      : maxSets === 3 ? ['2-0', '2-1', '1-2', '0-2'] : ['1-0', '0-1'];
+    const resultColumns = [...new Set([...standardLines, ...scorelines])];
+    return `<div class="standings-wrap"><h4>Tabla de posiciones</h4>
+      <div class="standings-table-scroll standings-desktop"><table class="standings-table"><thead><tr><th>Pos.</th><th>Equipo</th><th>PJ</th><th>PG</th><th>PP</th><th>Pts</th><th>Sets +/−</th><th>Coef. sets</th><th>Puntos +/−</th><th>Coef. puntos</th>${resultColumns.map(line => `<th>${line}</th>`).join('')}</tr></thead>
+      <tbody>${standings.map((row, index) => `<tr><td>${index + 1}</td><th scope="row">${escapeHTML(row.name)}</th><td>${row.played}</td><td>${row.wins}</td><td>${row.losses}</td><td><strong>${row.points}</strong></td><td>${row.setsWon}/${row.setsLost}</td><td>${coefficient(row.setsWon, row.setsLost, row.played)}</td><td>${row.ralliesWon}/${row.ralliesLost}</td><td>${coefficient(row.ralliesWon, row.ralliesLost, row.played)}</td>${resultColumns.map(line => `<td>${row.scorelines[line] || 0}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <div class="standings-mobile-list">${standings.map((row, index) => `<article class="standings-mobile-card"><div class="standings-mobile-head"><span class="standings-rank">${index + 1}</span><strong>${escapeHTML(row.name)}</strong><b class="standings-points">${row.points}<small>PTS</small></b></div><div class="standings-mobile-stats"><span><small>PJ</small><b>${row.played}</b></span><span><small>PG</small><b>${row.wins}</b></span><span><small>PP</small><b>${row.losses}</b></span><span><small>SETS +/−</small><b>${row.setsWon}/${row.setsLost}</b></span><span><small>COEF. SETS</small><b>${coefficient(row.setsWon, row.setsLost, row.played)}</b></span><span><small>PUNTOS +/−</small><b>${row.ralliesWon}/${row.ralliesLost}</b></span><span><small>COEF. PUNTOS</small><b>${coefficient(row.ralliesWon, row.ralliesLost, row.played)}</b></span></div><div class="standings-mobile-results">${resultColumns.map(line => `<span>${escapeHTML(line)} <b>${row.scorelines[line] || 0}</b></span>`).join('')}</div></article>`).join('')}</div>
+      <p class="standings-note">Puntaje: victoria 2; derrota tras jugar el último set posible 1; derrota sin llegar a ese set 0. Desempates: coeficiente de sets y coeficiente de puntos.</p></div>`;
+  }
+
+  function renderBracketMatch(node) {
+    const match = data.matches.find(item => item.id === node.matchId);
+    const wins = match ? setWins(match) : [0, 0];
+    const winner = node.winnerTeamId || (match?.status === 'final' && wins[0] !== wins[1] ? (wins[0] > wins[1] ? match.teamA : match.teamB) : '');
+    const label = match?.status === 'final' ? 'FINALIZADO' : match?.status === 'live' ? 'EN VIVO' : match ? 'PROGRAMADO' : 'ESPERANDO CLASIFICACIÓN';
+    return `<article class="bracket-match-card"><div class="bracket-match-state">${escapeHTML(label)}</div>
+      <div class="bracket-team-row ${winner && winner === node.teamA ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamA ? teamName(node.teamA) : 'Por definir')}</span><b>${match ? wins[0] : '—'}</b></div>
+      <div class="bracket-team-row ${winner && winner === node.teamB ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamB ? teamName(node.teamB) : 'Por definir')}</span><b>${match ? wins[1] : '—'}</b></div>
+      ${match ? `<p class="bracket-match-meta">${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)} · ${escapeHTML(match.court)}</p>` : ''}</article>`;
+  }
+
+  function renderPublicBrackets() {
+    const brackets = (data.brackets || []).filter(bracket => (activeCategory === 'all' || categoryDivision(bracket.category) === activeCategory)
+      && (activeBranch === 'all' || categoryBranch(bracket.category) === activeBranch));
+    $('#public-brackets').hidden = brackets.length === 0;
+    $('#public-bracket-list').innerHTML = brackets.map(bracket => {
+      const finalNode = bracket.rounds.at(-1)?.matches?.[0];
+      const finalMatch = data.matches.find(match => match.id === finalNode?.matchId);
+      const wins = finalMatch ? setWins(finalMatch) : [0, 0];
+      const championId = finalNode?.winnerTeamId || (finalMatch?.status === 'final' && wins[0] !== wins[1] ? (wins[0] > wins[1] ? finalMatch.teamA : finalMatch.teamB) : '');
+      return `<section class="public-bracket-session">
+      <header class="public-bracket-heading"><div><span class="category-tag">${escapeHTML(categoryLabel(bracket.category))}</span><p>Llaves y rondas de esta categoría.</p></div>${championId ? `<strong class="bracket-champion">🏆 Campeón: ${escapeHTML(teamName(championId))}</strong>` : ''}</header>
+      <div class="bracket-rounds">${bracket.rounds.map(round => `<section class="bracket-round"><h3>${escapeHTML(round.label)}</h3><div class="bracket-round-matches">${round.matches.map(renderBracketMatch).join('')}</div></section>`).join('')}</div>
+    </section>`;
+    }).join('');
+  }
+
+  function renderMatchesByRound(matches) {
+    const byRound = new Map(ROUND_ORDER.map(round => [round, []]));
+    for (const match of matches) (byRound.get(match.round || 'group') || byRound.get('group')).push(match);
+    return ROUND_ORDER.filter(round => byRound.get(round)?.length).map(round => `<section class="match-stage-section">
+      <header class="match-stage-heading"><h3>${escapeHTML(roundLabel(round))}</h3><span>${byRound.get(round).length} partido${byRound.get(round).length === 1 ? '' : 's'}</span></header>
+      <div class="match-grid match-stage-grid">${byRound.get(round).map(renderMatchCard).join('')}</div>
+    </section>`).join('');
+  }
+
+  function applyBracketSettingsToForm(category) {
+    const form = $('#bracket-create-form');
+    if (!form || !category) return;
+    const bracket = (data.brackets || []).find(item => item.category === category);
+    const defaults = data.tournamentSettings?.bracketSettings || { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA };
+    const criteria = bracket?.rankingCriteria || bracket?.schedule?.rankingCriteria || defaults.rankingCriteria || DEFAULT_RANKING_CRITERIA;
+    form.elements.qualifiersPerGroup.value = String(bracket?.qualifiersPerGroup || bracket?.schedule?.qualifiersPerGroup || defaults.qualifiersPerGroup || 2);
+    ['rankingPriority1', 'rankingPriority2', 'rankingPriority3'].forEach((field, index) => {
+      form.elements[field].value = criteria[index] || DEFAULT_RANKING_CRITERIA[index];
+    });
+  }
+
+  function renderBracketQualifierEditor(bracket) {
+    const teams = data.groups.filter(group => group.category === bracket.category).flatMap(group => group.teams.map(team => ({
+      id: String(team.id), name: team.name, groupName: group.name
+    })));
+    const matches = bracket.rounds.flatMap(round => round.matches).map(node => data.matches.find(match => match.id === node.matchId)).filter(Boolean);
+    const canEdit = matches.every(match => match.status === 'scheduled');
+    const options = teamId => teams.map(team => `<option value="${escapeHTML(team.id)}" ${String(team.id) === String(teamId) ? 'selected' : ''}>${escapeHTML(team.name)} · ${escapeHTML(team.groupName)}</option>`).join('');
+    return `<form class="bracket-qualifier-form" data-category="${escapeHTML(bracket.category)}">
+      <div><h4>Equipos que entran a la llave</h4><p>${canEdit ? 'El sistema eligió estos equipos según la clasificación. Puedes corregir la selección antes de iniciar los partidos.' : 'La llave ya tiene partidos iniciados o finalizados; sus clasificados quedan protegidos.'}</p></div>
+      <div class="bracket-qualifier-grid">${(bracket.qualified || []).map((team, index) => `<label>Clasificado ${index + 1}<select name="teamId${index + 1}" ${canEdit ? '' : 'disabled'}>${options(team.teamId)}</select></label>`).join('')}</div>
+      <button class="button button-ghost" type="submit" ${canEdit ? '' : 'disabled'}>Guardar equipos y actualizar cruces</button>
+    </form>`;
+  }
+
+  function renderAdminBrackets() {
+    const categorySelect = $('#bracket-category');
+    const dateSelect = $('#bracket-date');
+    if (categorySelect) {
+      const previous = categorySelect.value;
+      categorySelect.innerHTML = availableCategories().map(category => `<option value="${escapeHTML(category)}">${escapeHTML(categoryLabel(category))}</option>`).join('');
+      if (availableCategories().includes(previous)) categorySelect.value = previous;
+    }
+    if (categorySelect?.value && categorySelect.value !== bracketFormCategory) {
+      bracketFormCategory = categorySelect.value;
+      applyBracketSettingsToForm(bracketFormCategory);
+    }
+    if (dateSelect) dateSelect.innerHTML = tournamentDateOptions(dateSelect.value);
+    const container = $('#admin-bracket-list');
+    if (!container) return;
+    const brackets = data.brackets || [];
+    if (!brackets.length) {
+      container.innerHTML = '<p class="sidebar-intro">Todavía no hay llaves. Publica los grupos y registra los marcadores reales de todos los partidos para crear el cuadro.</p>';
+      return;
+    }
+    container.innerHTML = brackets.map(bracket => `<section class="admin-bracket-session"><header class="admin-bracket-heading"><div><h3>${escapeHTML(categoryLabel(bracket.category))}</h3><p>${bracket.qualified.length} clasificados · ${escapeHTML(shortDate(bracket.schedule.date))} · ${escapeHTML(bracket.schedule.court)}</p></div><button class="button button-danger" type="button" data-delete-bracket="${escapeHTML(bracket.category)}">Retirar llave</button></header>
+      ${renderBracketQualifierEditor(bracket)}
+      <div class="bracket-rounds">${bracket.rounds.map(round => `<section class="bracket-round"><h3>${escapeHTML(round.label)}</h3><div class="bracket-round-matches">${round.matches.map(node => {
+        const match = data.matches.find(item => item.id === node.matchId);
+        const options = selected => bracket.qualified.map(team => `<option value="${escapeHTML(team.teamId)}" ${String(team.teamId) === String(selected || '') ? 'selected' : ''}>${escapeHTML(teamName(team.teamId))}</option>`).join('');
+        const currentWinner = node.winnerTeamId || '';
+        return `<article class="bracket-match-card"><div class="bracket-match-state">${escapeHTML(match ? statusText(match.status) : 'ESPERANDO CLASIFICACIÓN')}</div>
+          <div class="bracket-team-row ${currentWinner && currentWinner === node.teamA ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamA ? teamName(node.teamA) : 'Por definir')}</span>${match ? `<b>${setWins(match)[0]}</b>` : ''}</div>
+          <div class="bracket-team-row ${currentWinner && currentWinner === node.teamB ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamB ? teamName(node.teamB) : 'Por definir')}</span>${match ? `<b>${setWins(match)[1]}</b>` : ''}</div>
+          ${match?.status === 'scheduled' ? `<form class="bracket-edit-form" data-category="${escapeHTML(bracket.category)}" data-node="${escapeHTML(node.id)}"><label>Equipo A<select name="teamA">${options(node.teamA)}</select></label><label>Equipo B<select name="teamB">${options(node.teamB)}</select></label><button class="button button-ghost" type="submit">Editar cruce</button></form>` : ''}
+          ${match?.status === 'final' ? `<form class="bracket-winner-form" data-category="${escapeHTML(bracket.category)}" data-node="${escapeHTML(node.id)}"><label>Ganador confirmado<select name="winnerTeamId"><option value="${escapeHTML(node.teamA)}" ${currentWinner === node.teamA ? 'selected' : ''}>${escapeHTML(teamName(node.teamA))}</option><option value="${escapeHTML(node.teamB)}" ${currentWinner === node.teamB ? 'selected' : ''}>${escapeHTML(teamName(node.teamB))}</option></select></label><button class="button button-ghost" type="submit">Guardar corrección</button></form>` : ''}
+          ${match ? `<p class="bracket-match-meta">${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)} · ${escapeHTML(match.court)}</p>` : ''}</article>`;
+      }).join('')}</div></section>`).join('')}</div></section>`).join('');
+  }
+
+  async function loadAdminBrackets() {
+    try {
+      const response = await fetch('/api/admin/brackets', { credentials: 'same-origin', cache: 'no-store' });
+      if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudieron cargar las llaves.'));
+      data.brackets = (await response.json()).brackets || [];
+      renderAdminBrackets();
+    } catch (error) { showToast(error.message || 'No se pudieron cargar las llaves.'); }
+  }
+
+  async function saveBracketMatchForm(form, payload) {
+    const category = encodeURIComponent(form.dataset.category || '');
+    const nodeId = encodeURIComponent(form.dataset.node || '');
+    const response = await fetch(`/api/admin/brackets/${category}/matches/${nodeId}`, {
+      method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+    if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo guardar el cambio de la llave.'));
+    data = await fetch('/api/data', { cache: 'no-store' }).then(result => result.json());
+    renderAll();
+    showToast('Llave actualizada.');
+  }
+
+  async function saveBracketQualifiers(form) {
+    const category = form.dataset.category;
+    const qualified = data.brackets.find(bracket => bracket.category === category)?.qualified || [];
+    const teamIds = qualified.map((_, index) => String(form.elements[`teamId${index + 1}`]?.value || ''));
+    if (teamIds.some(id => !id) || new Set(teamIds).size !== teamIds.length) throw new Error('Selecciona equipos distintos para cada puesto de clasificación.');
+    if (!window.confirm('¿Guardar esta selección y volver a programar los cruces de esta categoría? Solo se permite antes de iniciar sus partidos de llaves.')) return;
+    const response = await fetch(`/api/admin/brackets/${encodeURIComponent(category)}/qualifiers`, {
+      method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teamIds })
+    });
+    if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+    if (!response.ok) throw new Error(await errorMessage(response, 'No se pudieron actualizar los clasificados.'));
+    data = await fetch('/api/data', { cache: 'no-store' }).then(result => result.json());
+    renderAll();
+    showToast('Clasificados y cruces actualizados.');
+  }
+
+  async function deleteAdminBracket(category) {
+    if (!window.confirm(`¿Retirar las llaves de ${categoryLabel(category)}? Solo se pueden retirar si ningún partido ha comenzado.`)) return;
+    try {
+      const response = await fetch(`/api/admin/brackets/${encodeURIComponent(category)}`, { method: 'DELETE', credentials: 'same-origin' });
+      if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo retirar la llave.'));
+      data = await fetch('/api/data', { cache: 'no-store' }).then(result => result.json());
+      renderAll();
+      showToast('Llave retirada. Ya puedes volver a publicar los grupos.');
+    } catch (error) { showToast(error.message || 'No se pudo retirar la llave.'); }
+  }
+
   function renderPublic() {
     const hasTournament = Boolean(data.setupComplete);
     $('#public-tournament-content').hidden = !hasTournament;
@@ -189,6 +424,8 @@
     if (!hasTournament) {
       $('#match-grid').innerHTML = '';
       $('#public-group-list').innerHTML = '';
+      $('#public-bracket-list').innerHTML = '';
+      $('#public-brackets').hidden = true;
       $('#match-count').textContent = '00';
       return;
     }
@@ -202,7 +439,7 @@
     const filtered = matches.filter(match => (activeFilter === 'all' || match.status === activeFilter)
       && (activeCategory === 'all' || categoryDivision(match.category) === activeCategory)
       && (activeBranch === 'all' || categoryBranch(match.category) === activeBranch));
-    $('#match-grid').innerHTML = filtered.map(renderMatchCard).join('');
+    $('#match-grid').innerHTML = renderMatchesByRound(filtered);
     $('#match-count').textContent = String(filtered.length).padStart(2, '0');
     $('#empty-state').hidden = filtered.length > 0;
     const courts = new Map();
@@ -225,9 +462,10 @@
       return `<section class="published-session">
         <header class="published-session-heading"><p class="eyebrow">${escapeHTML(config.tournamentName || data.tournamentName || 'TorneoEnVivo')}</p>
           <h3>${escapeHTML(config.sessionName || 'Grupos del torneo')}</h3><p>${escapeHTML(config.sessionDate ? shortDate(config.sessionDate) : 'Fecha por confirmar')} · ${escapeHTML(categoryLabel(category))}</p></header>
-        <div class="public-group-grid">${categoryGroups.map(group => `<article class="public-group-card"><h4 class="public-group-title">${escapeHTML(group.name)}</h4><table class="group-display-table"><thead><tr><th>No.</th><th>Equipo</th></tr></thead><tbody>${group.teams.map((team, index) => `<tr><td>${index + 1}</td><td><span class="group-table-team">${team.imageData ? `<img class="group-team-image" src="${escapeHTML(team.imageData)}" alt="" />` : ''}<span>${escapeHTML(team.name)}</span></span></td></tr>`).join('')}</tbody></table></article>`).join('')}</div>
+        <div class="public-group-grid">${categoryGroups.map(group => `<article class="public-group-card"><h4 class="public-group-title">${escapeHTML(group.name)}</h4><table class="group-display-table"><thead><tr><th>No.</th><th>Equipo</th></tr></thead><tbody>${group.teams.map((team, index) => `<tr><td>${index + 1}</td><td><span class="group-table-team">${team.imageData ? `<img class="group-team-image" src="${escapeHTML(team.imageData)}" alt="" />` : ''}<span>${escapeHTML(team.name)}</span></span></td></tr>`).join('')}</tbody></table>${renderGroupStandings(group)}</article>`).join('')}</div>
       </section>`;
     }).join('');
+    renderPublicBrackets();
   }
 
   function renderReferee() {
@@ -271,6 +509,39 @@
     ${match.status === 'final' ? '<p class="form-hint score-locked-note">Partido finalizado: el marcador quedó cerrado. Ya no se pueden sumar, quitar ni deshacer puntos.</p>' : !canScore ? `<p class="form-hint">${authRole !== 'referee' ? 'En pruebas, elige “Probar árbitro”. En producción, inicia sesión como árbitro.' : 'El partido aún no comienza. El marcador se habilitará cuando esté en vivo.'}</p>` : '<p class="form-hint">El árbitro puede sumar o corregir puntos mientras el partido esté en vivo.</p>'}`;
   }
 
+  function renderAdminMatchRow(match) {
+    return `<div class="admin-match-row" data-admin-match="${escapeHTML(match.id)}">
+      <div class="admin-match-heading"><div class="admin-match-teams"><strong>${escapeHTML(teamName(match.teamA))} <span class="vs">vs</span> ${escapeHTML(teamName(match.teamB))}</strong><span><b class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</b> · ${roundLabel(match.round)} · ${statusText(match.status)}${match.sets.length ? ` · ${setWins(match).join('–')} sets` : ''}</span></div><button class="icon-button" data-delete-match="${escapeHTML(match.id)}" title="Eliminar partido" aria-label="Eliminar partido">×</button></div>
+      <div class="admin-match-fields">
+        <label class="compact-field">CANCHA<input data-field="court" maxlength="45" value="${escapeHTML(match.court)}" /></label>
+        <label class="compact-field">FECHA<select data-field="date">${tournamentDateOptions(match.date)}</select></label>
+        <label class="compact-field">HORA<input data-field="time" type="time" value="${escapeHTML(match.time)}" /></label>
+        <label class="compact-field">ETAPA<select data-field="round">${[['group','Fase de grupos'],['play_in','Ronda preliminar'],['round_of_32','Dieciseisavos'],['round_of_16','Octavos'],['quarterfinal','Cuartos'],['semifinal','Semifinal'],['third_place','Tercer puesto'],['final','Final']].map(([value,label]) => `<option value="${value}" ${match.round === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label class="compact-field">ESTADO<select data-field="status"><option value="auto" ${match.statusOverride ? '' : 'selected'}>Automático</option><option value="scheduled" ${match.statusOverride && match.status === 'scheduled' ? 'selected' : ''}>Próximo</option><option value="live" ${match.statusOverride && match.status === 'live' ? 'selected' : ''}>En vivo</option><option value="final" ${match.statusOverride && match.status === 'final' ? 'selected' : ''}>Finalizado</option></select></label>
+      </div>
+      <details class="match-config"><summary>Duración y formato de juego</summary><div class="match-config-fields"><label class="compact-field">DURACIÓN (MIN)<input data-field="durationMinutes" type="number" min="15" max="600" value="${Number(match.durationMinutes || 120)}" /></label><label class="compact-field">CANTIDAD DE SETS<select data-field="setsCount">${[1,3,5].map(count => `<option value="${count}" ${Number(match.setsCount || 3) === count ? 'selected' : ''}>${count === 1 ? '1 set' : `Al mejor de ${count}`}</option>`).join('')}</select></label>${Array.from({ length: Number(match.setsCount || 3) }, (_, index) => `<label class="compact-field">PUNTOS SET ${index + 1}<input data-field="pointsSet${index + 1}" type="number" min="1" max="97" value="${Number(match.pointsPerSet?.[index] ?? [25,25,15,25,25][index])}" /></label>`).join('')}</div></details>
+    </div>`;
+  }
+
+  function renderAdminSchedule() {
+    const categorySelect = $('#admin-schedule-category');
+    if (categorySelect) {
+      const previous = adminScheduleCategory;
+      categorySelect.innerHTML = `<option value="all">Todas las categorías</option>${availableCategories(true).map(value => `<option value="${escapeHTML(value)}">${escapeHTML(categoryLabel(value))}</option>`).join('')}`;
+      if (previous === 'all' || availableCategories(true).includes(previous)) categorySelect.value = previous;
+      adminScheduleCategory = categorySelect.value;
+    }
+    const matches = [...data.matches]
+      .filter(match => adminScheduleCategory === 'all' || match.category === adminScheduleCategory)
+      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.time.localeCompare(b.time));
+    const byRound = new Map(ROUND_ORDER.map(round => [round, []]));
+    for (const match of matches) (byRound.get(match.round || 'group') || byRound.get('group')).push(match);
+    $('#admin-match-list').innerHTML = ROUND_ORDER.filter(round => byRound.get(round)?.length).map(round => `<section class="admin-stage-section">
+      <header class="admin-stage-heading"><h3>${escapeHTML(roundLabel(round))}</h3><span>${byRound.get(round).length} partido${byRound.get(round).length === 1 ? '' : 's'}</span></header>
+      ${byRound.get(round).map(renderAdminMatchRow).join('')}
+    </section>`).join('') || '<p class="sidebar-intro">No hay partidos en esta categoría.</p>';
+  }
+
   function renderAdmin() {
     const hasTournament = Boolean(data.setupComplete);
     $('#tournament-setup-panel').hidden = hasTournament;
@@ -304,18 +575,8 @@
     }
     updateMatchTeamOptions();
     if ($('#match-set-targets') && !$('#match-set-targets').childElementCount) syncPointFields($('#add-match-form'), '#match-set-targets', '');
-    $('#admin-match-list').innerHTML = [...data.matches].sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.time.localeCompare(b.time)).map(match => `<div class="admin-match-row" data-admin-match="${escapeHTML(match.id)}">
-      <div class="admin-match-heading"><div class="admin-match-teams"><strong>${escapeHTML(teamName(match.teamA))} <span class="vs">vs</span> ${escapeHTML(teamName(match.teamB))}</strong><span><b class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</b> · ${roundLabel(match.round)} · ${statusText(match.status)}${match.sets.length ? ` · ${setWins(match).join('–')} sets` : ''}</span></div><button class="icon-button" data-delete-match="${escapeHTML(match.id)}" title="Eliminar partido" aria-label="Eliminar partido">×</button></div>
-      <div class="admin-match-fields">
-        <label class="compact-field">CANCHA<input data-field="court" maxlength="45" value="${escapeHTML(match.court)}" /></label>
-        <label class="compact-field">FECHA<select data-field="date">${tournamentDateOptions(match.date)}</select></label>
-        <label class="compact-field">HORA<input data-field="time" type="time" value="${escapeHTML(match.time)}" /></label>
-        <label class="compact-field">ETAPA<select data-field="round">${[['group','Fase de grupos'],['round_of_16','Octavos'],['quarterfinal','Cuartos'],['semifinal','Semifinal'],['third_place','Tercer puesto'],['final','Final']].map(([value,label]) => `<option value="${value}" ${match.round === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
-        <label class="compact-field">ESTADO<select data-field="status"><option value="auto" ${match.statusOverride ? '' : 'selected'}>Automático</option><option value="scheduled" ${match.statusOverride && match.status === 'scheduled' ? 'selected' : ''}>Próximo</option><option value="live" ${match.statusOverride && match.status === 'live' ? 'selected' : ''}>En vivo</option><option value="final" ${match.statusOverride && match.status === 'final' ? 'selected' : ''}>Finalizado</option></select></label>
-      </div>
-      <details class="match-config"><summary>Duración y formato de juego</summary><div class="match-config-fields"><label class="compact-field">DURACIÓN (MIN)<input data-field="durationMinutes" type="number" min="15" max="600" value="${Number(match.durationMinutes || 120)}" /></label><label class="compact-field">CANTIDAD DE SETS<select data-field="setsCount">${[1,3,5].map(count => `<option value="${count}" ${Number(match.setsCount || 3) === count ? 'selected' : ''}>${count === 1 ? '1 set' : `Al mejor de ${count}`}</option>`).join('')}</select></label>${Array.from({ length: Number(match.setsCount || 3) }, (_, index) => `<label class="compact-field">PUNTOS SET ${index + 1}<input data-field="pointsSet${index + 1}" type="number" min="1" max="97" value="${Number(match.pointsPerSet?.[index] ?? [25,25,15,25,25][index])}" /></label>`).join('')}</div></details>
-    </div>`).join('') || '<p class="sidebar-intro">Agrega el primer partido de la jornada.</p>';
-    const teamRow = team => `<div class="admin-team-row"><span class="team-color-dot">${team.imageData ? `<img src="${escapeHTML(team.imageData)}" alt="" />` : escapeHTML(initials(team.name))}</span><input class="team-edit-input" data-team-input="${escapeHTML(team.id)}" value="${escapeHTML(team.name)}" maxlength="40" aria-label="Nombre de ${escapeHTML(team.name)}" /><select class="team-category-input" data-team-category="${escapeHTML(team.id)}" aria-label="Categoría de ${escapeHTML(team.name)}">${categoryOptions(team.category, true)}</select><label class="team-image-picker" title="Cambiar imagen">📷<input type="file" accept="image/png,image/jpeg,image/webp" data-team-image="${escapeHTML(team.id)}" aria-label="Cambiar imagen de ${escapeHTML(team.name)}" /></label>${team.imageData ? `<button class="icon-button" data-remove-team-image="${escapeHTML(team.id)}" title="Quitar imagen" aria-label="Quitar imagen">⌫</button>` : ''}<button class="save-team-button" data-save-team="${escapeHTML(team.id)}">Guardar</button><button class="icon-button" data-delete-team="${escapeHTML(team.id)}" title="Eliminar equipo" aria-label="Eliminar equipo">×</button></div>`;
+    renderAdminSchedule();
+    const teamRow = team => `<div class="admin-team-row"><span class="team-color-dot">${team.imageData ? `<img src="${escapeHTML(team.imageData)}" alt="" />` : escapeHTML(initials(team.name))}</span><input class="team-edit-input" data-team-input="${escapeHTML(team.id)}" value="${escapeHTML(team.name)}" maxlength="40" aria-label="Nombre de ${escapeHTML(team.name)}" autocomplete="off" /><select class="team-category-input" data-team-category="${escapeHTML(team.id)}" aria-label="Categoría de ${escapeHTML(team.name)}">${categoryOptions(team.category, true)}</select><label class="team-image-picker" title="Cambiar imagen">📷<input type="file" accept="image/png,image/jpeg,image/webp" data-team-image="${escapeHTML(team.id)}" aria-label="Cambiar imagen de ${escapeHTML(team.name)}" /></label>${team.imageData ? `<button class="icon-button" data-remove-team-image="${escapeHTML(team.id)}" title="Quitar imagen" aria-label="Quitar imagen">⌫</button>` : ''}<button class="save-team-button" data-save-team="${escapeHTML(team.id)}">Guardar</button><button class="icon-button" data-delete-team="${escapeHTML(team.id)}" title="Eliminar equipo" aria-label="Eliminar equipo">×</button></div>`;
     const legacyCategories = ['masculino', 'femenino', 'mixto'].filter(category => data.teams.some(team => team.category === category));
     const categories = [...availableCategories(), ...legacyCategories.filter(category => !availableCategories().includes(category))];
     $('#admin-team-list').innerHTML = categories.map(category => {
@@ -323,6 +584,7 @@
       return `<section class="team-category-group"><h3>${categoryLabel(category)} <span>${teams.length} equipo${teams.length === 1 ? '' : 's'}</span></h3>${teams.map(teamRow).join('') || '<p class="sidebar-intro">Aún no hay equipos en esta categoría.</p>'}</section>`;
     }).join('');
     renderAdminGroups();
+    renderAdminBrackets();
     renderAdminReferees();
   }
 
@@ -507,6 +769,83 @@
     } catch (error) { showToast(error.message || 'No se pudo cargar la lista de árbitros.'); }
   }
 
+  async function loadOrganizerAccount() {
+    try {
+      const response = await fetch('/api/admin/account', { credentials: 'same-origin', cache: 'no-store' });
+      if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo cargar la cuenta del organizador.'));
+      const account = await response.json();
+      const form = $('#organizer-account-form');
+      form.elements.username.value = account.username || '';
+      form.elements.email.value = account.email || '';
+      $('#organizer-email-status').textContent = account.emailConfigured
+        ? 'El servicio de correo está listo para códigos de seguridad y avisos de partidos finalizados.'
+        : 'Falta configurar el servicio de correo en el servidor; sin eso no se pueden confirmar cambios ni enviar avisos.';
+      $('#organizer-account-code-form').hidden = true;
+      $('#organizer-account-error').hidden = true;
+    } catch (error) { showToast(error.message || 'No se pudo cargar la cuenta.'); }
+  }
+
+  async function requestOrganizerAccountChange(form) {
+    if (organizerAccountBusy) return;
+    const payload = Object.fromEntries(new FormData(form).entries());
+    organizerAccountBusy = true;
+    const submit = $('button[type="submit"]', form);
+    submit.disabled = true;
+    $('#organizer-account-error').hidden = true;
+    try {
+      const response = await fetch('/api/admin/account/request', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo solicitar el cambio.'));
+      const result = await response.json();
+      $('#organizer-account-code-message').textContent = `Enviamos el código a ${result.emailMasked}. Vence en 10 minutos.`;
+      $('#organizer-account-code-form').hidden = false;
+      $('#organizer-account-code-form').elements.code.value = '';
+      $('#organizer-account-code-form').elements.code.focus();
+      showToast('Revisa tu correo para confirmar el cambio.');
+    } catch (error) {
+      $('#organizer-account-error').textContent = error.message || 'No se pudo solicitar el cambio.';
+      $('#organizer-account-error').hidden = false;
+    } finally { organizerAccountBusy = false; submit.disabled = false; }
+  }
+
+  async function confirmOrganizerAccountChange(form) {
+    if (organizerAccountBusy) return;
+    organizerAccountBusy = true;
+    const submit = $('button[type="submit"]', form);
+    submit.disabled = true;
+    $('#organizer-account-code-error').hidden = true;
+    try {
+      const response = await fetch('/api/admin/account/confirm', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: form.elements.code.value.trim() })
+      });
+      if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo confirmar el cambio.'));
+      const result = await response.json();
+      if (result.nextStep === 'new_email') {
+        $('#organizer-account-code-message').textContent = `Correo actual confirmado. Enviamos otro código a ${result.emailMasked} para verificar la nueva dirección.`;
+        form.elements.code.value = '';
+        form.elements.code.focus();
+        return;
+      }
+      authName = result.username;
+      $('#organizer-account-form').elements.username.value = result.username;
+      $('#organizer-account-form').elements.email.value = result.email;
+      $('#organizer-account-form').elements.currentPassword.value = '';
+      $('#organizer-account-form').elements.newPassword.value = '';
+      $('#organizer-account-form').elements.confirmPassword.value = '';
+      form.reset();
+      form.hidden = true;
+      showToast('Cuenta del organizador actualizada.');
+    } catch (error) {
+      $('#organizer-account-code-error').textContent = error.message || 'No se pudo confirmar el cambio.';
+      $('#organizer-account-code-error').hidden = false;
+    } finally { organizerAccountBusy = false; submit.disabled = false; }
+  }
+
   function updateMatchTeamOptions() {
     const form = $('#add-match-form');
     if (!form) return;
@@ -554,7 +893,11 @@
     });
   }
 
-  function renderAll() { renderPublic(); renderReferee(); renderAdmin(); updateSession(); }
+  function renderAll() {
+    $$('form').forEach(form => { if (!form.hasAttribute('data-autocomplete')) form.autocomplete = 'off'; });
+    $$('input[type="text"], input[type="email"], input[type="search"], textarea').forEach(input => { input.autocomplete = 'off'; input.spellcheck = false; });
+    renderPublic(); renderReferee(); renderAdmin(); updateSession();
+  }
   function showToast(message) {
     const toast = $('#toast');
     toast.textContent = message;
@@ -609,7 +952,7 @@
       $$('input', field).forEach(input => { input.disabled = !show; input.required = show; });
     });
     $('#auth-description').textContent = copy[authMode];
-    $('#auth-password').autocomplete = authMode === 'register' ? 'new-password' : 'current-password';
+    $('#auth-password').autocomplete = 'off';
     $('#auth-submit-label').textContent = authMode === 'register' ? 'Crear cuenta' : 'Ingresar';
     $('#auth-error').hidden = true;
   }
@@ -626,7 +969,7 @@
     $('#auth-tabs').hidden = !copy.canRegister;
     $('#auth-identifier-label').textContent = copy.identifierLabel;
     $('#auth-identifier').type = copy.identifierType;
-    $('#auth-identifier').autocomplete = copy.identifierAutocomplete;
+    $('#auth-identifier').autocomplete = 'off';
     setAuthMode('login');
     const notice = $('#auth-notice');
     notice.textContent = apiMode ? (options.notice || '') : 'Este panel necesita el servidor de TorneoEnVivo. Ejecuta «node server.js» y abre http://localhost:3000.';
@@ -661,10 +1004,22 @@
     const ageCategories = $$('input[name="ageCategories"]:checked', form).map(input => input.value);
     const setsCount = Number(form.elements.setsCount.value);
     const pointsPerSet = Array.from({ length: setsCount }, (_, index) => Number(form.elements[`setupPointsSet${index + 1}`]?.value));
+    const rankingCriteria = [form.elements.rankingPriority1.value, form.elements.rankingPriority2.value, form.elements.rankingPriority3.value];
+    const qualifiersPerGroup = Number(form.elements.qualifiersPerGroup.value);
     const error = $('#tournament-setup-error');
     error.hidden = true;
     if (!branches.length || !ageCategories.length || !tournamentDays.length) {
       error.textContent = 'Selecciona al menos una rama, una categoría y un día.';
+      error.hidden = false;
+      return;
+    }
+    if (new Set(rankingCriteria).size !== 3) {
+      error.textContent = 'Selecciona una vez cada criterio: rendimiento, coeficiente de sets y coeficiente de puntos.';
+      error.hidden = false;
+      return;
+    }
+    if (!Number.isInteger(qualifiersPerGroup) || qualifiersPerGroup < 1 || qualifiersPerGroup > 8) {
+      error.textContent = 'Indica entre 1 y 8 equipos clasificados por grupo.';
       error.hidden = false;
       return;
     }
@@ -674,7 +1029,7 @@
     try {
       const response = await fetch('/api/admin/tournament', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet })
+        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, bracketSettings: { qualifiersPerGroup, rankingCriteria } })
       });
       if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo crear el torneo.'));
@@ -776,6 +1131,8 @@
     const removeTournamentDay = event.target.closest('[data-remove-tournament-day]');
     if (removeTournamentDay) { tournamentDays = tournamentDays.filter(day => day !== removeTournamentDay.dataset.removeTournamentDay); renderTournamentDays(); return; }
     if (event.target.closest('#delete-tournament')) { deleteTournament(); return; }
+    const bracketDeleteButton = event.target.closest('[data-delete-bracket]');
+    if (bracketDeleteButton) { deleteAdminBracket(bracketDeleteButton.dataset.deleteBracket); return; }
     const testRoleButton = event.target.closest('[data-test-role]');
     if (testRoleButton && testMode) { activateTestRole(testRoleButton.dataset.testRole); return; }
     const authModeButton = event.target.closest('[data-auth-mode]');
@@ -845,9 +1202,11 @@
     const adminTab = event.target.closest('[data-admin-tab]');
     if (adminTab) {
       $$('.admin-tab').forEach(button => button.classList.toggle('selected', button === adminTab));
-      ['schedule', 'teams', 'groups', 'referees'].forEach(name => { $(`#admin-${name}`).hidden = adminTab.dataset.adminTab !== name; });
+      ['schedule', 'teams', 'groups', 'brackets', 'referees', 'account'].forEach(name => { $(`#admin-${name}`).hidden = adminTab.dataset.adminTab !== name; });
       if (adminTab.dataset.adminTab === 'groups') loadAdminGroups();
+      if (adminTab.dataset.adminTab === 'brackets') loadAdminBrackets();
       if (adminTab.dataset.adminTab === 'referees') loadAdminReferees();
+      if (adminTab.dataset.adminTab === 'account') loadOrganizerAccount();
       return;
     }
     if (event.target.closest('#save-groups-draft')) {
@@ -858,7 +1217,7 @@
       (async () => {
         try {
           await saveGroupDraft(false);
-          const response = await fetch('/api/admin/groups/publish', { method: 'POST', credentials: 'same-origin' });
+          const response = await fetch('/api/admin/groups/publish', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category: selectedGroupCategory() }) });
           if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
           if (!response.ok) throw new Error(await errorMessage(response, 'No se pudieron publicar los grupos.'));
           const result = await response.json();
@@ -871,8 +1230,9 @@
       return;
     }
     if (event.target.closest('#delete-group-publication')) {
-      if (!window.confirm('¿Eliminar la publicación actual de grupos? El borrador se conservará.')) return;
-      fetch('/api/admin/groups/publication', { method: 'DELETE', credentials: 'same-origin' }).then(async response => {
+      const category = selectedGroupCategory();
+      if (!window.confirm(`¿Retirar los grupos publicados de ${categoryLabel(category)}? Las demás categorías y el borrador se conservarán.`)) return;
+      fetch(`/api/admin/groups/publication/${encodeURIComponent(category)}`, { method: 'DELETE', credentials: 'same-origin' }).then(async response => {
         if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
         if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo eliminar la publicación.'));
         const result = await response.json();
@@ -932,6 +1292,8 @@
 
   document.addEventListener('change', async event => {
     if (event.target.id === 'ref-match-select') { selectedMatchId = event.target.value; renderReferee(); return; }
+    if (event.target.id === 'admin-schedule-category') { adminScheduleCategory = event.target.value; renderAdminSchedule(); return; }
+    if (event.target.id === 'bracket-category') { bracketFormCategory = event.target.value; applyBracketSettingsToForm(bracketFormCategory); return; }
     if (event.target.name === 'category' && event.target.closest('#add-match-form')) {
       updateMatchTeamOptions();
       applyConfiguredMatchFormat(event.target.value);
@@ -996,6 +1358,49 @@
   document.addEventListener('submit', async event => {
     if (event.target.id === 'auth-form') { event.preventDefault(); submitAuth(event.target); return; }
     if (event.target.id === 'tournament-setup-form') { event.preventDefault(); submitTournamentSetup(event.target); return; }
+    if (event.target.id === 'organizer-account-form') { event.preventDefault(); requestOrganizerAccountChange(event.target); return; }
+    if (event.target.id === 'organizer-account-code-form') { event.preventDefault(); confirmOrganizerAccountChange(event.target); return; }
+    if (event.target.id === 'bracket-create-form') {
+      event.preventDefault();
+      const form = event.target;
+      const category = form.elements.category.value;
+      const existing = (data.brackets || []).find(bracket => bracket.category === category);
+      if (existing && !window.confirm('Ya hay llaves para esta categoría. ¿Quieres reemplazarlas? Los partidos de la llave que aún no hayan empezado se volverán a crear.')) return;
+      const payload = Object.fromEntries(new FormData(form).entries());
+      payload.qualifiersPerGroup = Number(payload.qualifiersPerGroup);
+      payload.durationMinutes = Number(payload.durationMinutes);
+      payload.rankingCriteria = [form.elements.rankingPriority1.value, form.elements.rankingPriority2.value, form.elements.rankingPriority3.value];
+      if (new Set(payload.rankingCriteria).size !== 3) { showToast('Elige una vez cada criterio de clasificación.'); return; }
+      try {
+        const response = await fetch('/api/admin/brackets/generate', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+        if (!response.ok) throw new Error(await errorMessage(response, 'No se pudieron crear las llaves.'));
+        data = await fetch('/api/data', { cache: 'no-store' }).then(result => result.json());
+        renderAll();
+        $$('.admin-tab').forEach(button => button.classList.toggle('selected', button.dataset.adminTab === 'brackets'));
+        ['schedule', 'teams', 'groups', 'brackets', 'referees', 'account'].forEach(name => { $(`#admin-${name}`).hidden = name !== 'brackets'; });
+        showToast('Llaves creadas. Los árbitros podrán registrar los partidos desde su mesa.');
+      } catch (error) { showToast(error.message || 'No se pudieron crear las llaves.'); }
+      return;
+    }
+    if (event.target.matches('.bracket-edit-form')) {
+      event.preventDefault();
+      try { await saveBracketMatchForm(event.target, Object.fromEntries(new FormData(event.target).entries())); }
+      catch (error) { showToast(error.message || 'No se pudo editar el cruce.'); }
+      return;
+    }
+    if (event.target.matches('.bracket-qualifier-form')) {
+      event.preventDefault();
+      try { await saveBracketQualifiers(event.target); }
+      catch (error) { showToast(error.message || 'No se pudieron actualizar los clasificados.'); }
+      return;
+    }
+    if (event.target.matches('.bracket-winner-form')) {
+      event.preventDefault();
+      try { await saveBracketMatchForm(event.target, Object.fromEntries(new FormData(event.target).entries())); }
+      catch (error) { showToast(error.message || 'No se pudo corregir el ganador.'); }
+      return;
+    }
     if (event.target.id === 'add-match-form') {
       event.preventDefault();
       const form = new FormData(event.target);

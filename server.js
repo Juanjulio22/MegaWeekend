@@ -36,7 +36,11 @@ const pool = mysql.createPool({
 const sessions = new Map();
 const subscribers = new Set();
 const failedAttempts = new Map();
-let data = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25] } };
+const organizerEmailChallenges = new Map();
+const organizerCodeRequests = new Map();
+const DEFAULT_RANKING_CRITERIA = ['performance', 'sets', 'points'];
+const VALID_RANKING_CRITERIA = new Set(DEFAULT_RANKING_CRITERIA);
+let data = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25], bracketSettings: { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA } } };
 const testUsers = { admin: null, referee: null };
 
 async function hashPassword(password, salt = crypto.randomBytes(16)) {
@@ -73,10 +77,43 @@ function jsonIds(value) {
   } catch (_) { return []; }
 }
 
+function parseJSONValue(value, fallback = null) {
+  try {
+    if (value && typeof value === 'object' && !Buffer.isBuffer(value)) return value;
+    return JSON.parse(Buffer.isBuffer(value) ? value.toString('utf8') : String(value || 'null')) ?? fallback;
+  } catch (_) { return fallback; }
+}
+
+function normalizeRankingCriteria(value) {
+  const criteria = Array.isArray(value) ? value.map(String) : [];
+  if (criteria.length !== DEFAULT_RANKING_CRITERIA.length
+    || new Set(criteria).size !== DEFAULT_RANKING_CRITERIA.length
+    || criteria.some(item => !VALID_RANKING_CRITERIA.has(item))) return [...DEFAULT_RANKING_CRITERIA];
+  return criteria;
+}
+
+function normalizeBracketSettings(value) {
+  const parsed = parseJSONValue(value, {}) || {};
+  const qualifiersPerGroup = Number(parsed.qualifiersPerGroup || 2);
+  return {
+    qualifiersPerGroup: Number.isInteger(qualifiersPerGroup) && qualifiersPerGroup >= 1 && qualifiersPerGroup <= 8 ? qualifiersPerGroup : 2,
+    rankingCriteria: normalizeRankingCriteria(parsed.rankingCriteria)
+  };
+}
+
+function parseBracketJSON(value) {
+  try {
+    const parsed = typeof value === 'object' && !Buffer.isBuffer(value)
+      ? value : JSON.parse(Buffer.isBuffer(value) ? value.toString('utf8') : String(value || '{}'));
+    return parsed && typeof parsed === 'object' && Array.isArray(parsed.rounds) ? parsed : null;
+  } catch (_) { return null; }
+}
+
 async function readTournamentData(connection = pool) {
   const [[tournament]] = await connection.execute(
     `SELECT name, setup_complete AS setupComplete, selected_branches AS branches,
             age_categories AS ageCategories, tournament_days AS days, sets_count AS setsCount,
+            bracket_settings AS bracketSettings,
             points_set_1 AS pointsSet1, points_set_2 AS pointsSet2, points_set_3 AS pointsSet3,
             points_set_4 AS pointsSet4, points_set_5 AS pointsSet5
        FROM tournaments WHERE id = ?`, [TOURNAMENT_ID]
@@ -84,10 +121,11 @@ async function readTournamentData(connection = pool) {
   const tournamentSettings = {
     branches: jsonIds(tournament?.branches), ageCategories: jsonIds(tournament?.ageCategories),
     days: jsonIds(tournament?.days), setsCount: Number(tournament?.setsCount || 3),
-    pointsPerSet: [Number(tournament?.pointsSet1 || 25), Number(tournament?.pointsSet2 || 25), Number(tournament?.pointsSet3 || 15), Number(tournament?.pointsSet4 || 25), Number(tournament?.pointsSet5 || 25)]
+    pointsPerSet: [Number(tournament?.pointsSet1 || 25), Number(tournament?.pointsSet2 || 25), Number(tournament?.pointsSet3 || 15), Number(tournament?.pointsSet4 || 25), Number(tournament?.pointsSet5 || 25)],
+    bracketSettings: normalizeBracketSettings(tournament?.bracketSettings)
   };
   if (!Boolean(tournament?.setupComplete)) {
-    return { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], tournamentName: '', tournamentSettings };
+    return { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings };
   }
   const [teamRows] = await connection.execute(
     'SELECT id, name, category, image_data AS imageData FROM teams WHERE tournament_id = ? ORDER BY category, name, id',
@@ -140,6 +178,10 @@ async function readTournamentData(connection = pool) {
       ORDER BY category`,
     [TOURNAMENT_ID]
   );
+  const [bracketRows] = await connection.execute(
+    'SELECT category, bracket_json AS bracketJson FROM tournament_brackets WHERE tournament_id = ? ORDER BY category',
+    [TOURNAMENT_ID]
+  );
   if (!tournamentSettings.branches.length) {
     tournamentSettings.branches = [...new Set(teamRows.map(team => String(team.category).split('_').at(-1)).filter(branch => ['femenino', 'masculino', 'mixto'].includes(branch)))];
   }
@@ -186,8 +228,255 @@ async function readTournamentData(connection = pool) {
       groupCount: Number(config.groupCount), setsCount: Number(config.setsCount),
       pointsPerSet: [config.pointsSet1, config.pointsSet2, config.pointsSet3, config.pointsSet4, config.pointsSet5].map(Number)
     })),
+    brackets: bracketRows.map(row => parseBracketJSON(row.bracketJson)).filter(Boolean),
     tournamentName: tournament?.name || 'TorneoEnVivo', tournamentSettings
   };
+}
+
+function compareRatioDescending(aWon, aLost, bWon, bLost) {
+  const aValue = aLost === 0 ? (aWon > 0 ? Infinity : 0) : aWon / aLost;
+  const bValue = bLost === 0 ? (bWon > 0 ? Infinity : 0) : bWon / bLost;
+  if (aValue === bValue) return 0;
+  return aValue > bValue ? -1 : 1;
+}
+
+function compareRankingRows(a, b, criteria = DEFAULT_RANKING_CRITERIA) {
+  for (const criterion of normalizeRankingCriteria(criteria)) {
+    let result = 0;
+    if (criterion === 'performance') {
+      const aValue = a.played ? a.points / a.played : 0;
+      const bValue = b.played ? b.points / b.played : 0;
+      result = bValue - aValue;
+    } else if (criterion === 'sets') {
+      result = compareRatioDescending(a.setsWon, a.setsLost, b.setsWon, b.setsLost);
+    } else if (criterion === 'points') {
+      result = compareRatioDescending(a.ralliesWon, a.ralliesLost, b.ralliesWon, b.ralliesLost);
+    }
+    if (result) return result;
+  }
+  return String(a.name || '').localeCompare(String(b.name || ''), 'es');
+}
+
+function groupTable(group, criteria = DEFAULT_RANKING_CRITERIA) {
+  const ids = new Set(group.teams.map(team => team.id));
+  const rows = new Map(group.teams.map(team => [team.id, { ...team, played: 0, wins: 0, losses: 0, points: 0, setsWon: 0, setsLost: 0, ralliesWon: 0, ralliesLost: 0 }]));
+  for (const match of data.matches.filter(item => item.round === 'group' && item.category === group.category
+    && item.status === 'final' && item.sets?.length && ids.has(item.teamA) && ids.has(item.teamB))) {
+    const a = rows.get(match.teamA), b = rows.get(match.teamB);
+    const wonA = match.sets.filter(set => Number(set[0]) > Number(set[1])).length;
+    const wonB = match.sets.filter(set => Number(set[1]) > Number(set[0])).length;
+    if (wonA === wonB) continue;
+    const ralliesA = match.sets.reduce((sum, set) => sum + Number(set[0]), 0);
+    const ralliesB = match.sets.reduce((sum, set) => sum + Number(set[1]), 0);
+    const finalSetLoss = match.sets.length === Number(match.setsCount || 3) && Math.min(wonA, wonB) > 0;
+    for (const row of [a, b]) row.played++;
+    a.setsWon += wonA; a.setsLost += wonB; b.setsWon += wonB; b.setsLost += wonA;
+    a.ralliesWon += ralliesA; a.ralliesLost += ralliesB; b.ralliesWon += ralliesB; b.ralliesLost += ralliesA;
+    if (wonA > wonB) { a.wins++; a.points += 2; b.losses++; if (finalSetLoss) b.points++; }
+    else { b.wins++; b.points += 2; a.losses++; if (finalSetLoss) a.points++; }
+  }
+  return [...rows.values()].sort((a, b) => compareRankingRows(a, b, criteria));
+}
+
+function compareAcrossGroups(a, b, criteria = DEFAULT_RANKING_CRITERIA) {
+  return compareRankingRows(a, b, criteria)
+    || String(a.groupName || '').localeCompare(String(b.groupName || ''), 'es');
+}
+
+function bracketSeedOrder(size) {
+  let order = [1, 2];
+  while (order.length < size) {
+    const nextSize = order.length * 2;
+    order = order.flatMap(seed => [seed, nextSize + 1 - seed]);
+  }
+  return order;
+}
+
+function bracketRoundKey(size) {
+  return ({ 2: 'final', 4: 'semifinal', 8: 'quarterfinal', 16: 'round_of_16', 32: 'round_of_32' })[size] || 'quarterfinal';
+}
+
+function bracketRoundLabel(key) {
+  return ({ play_in: 'Ronda preliminar', quarterfinal: 'Cuartos de final', semifinal: 'Semifinal', final: 'Final', round_of_16: 'Octavos de final', round_of_32: 'Dieciseisavos de final' })[key] || 'Ronda';
+}
+
+function groupStageIsComplete(category, groups) {
+  const hasWinnerResult = match => {
+    if (match.status !== 'final' || !Array.isArray(match.sets) || !match.sets.length) return false;
+    const winsA = match.sets.filter(set => Number(set[0]) > Number(set[1])).length;
+    const winsB = match.sets.filter(set => Number(set[1]) > Number(set[0])).length;
+    return winsA !== winsB;
+  };
+  for (const group of groups) {
+    if (group.teams.length < 2) return false;
+    const ids = group.teams.map(team => team.id);
+    for (let left = 0; left < ids.length; left++) {
+      for (let right = left + 1; right < ids.length; right++) {
+        const complete = data.matches.some(item => item.round === 'group' && item.category === category && hasWinnerResult(item)
+          && ((item.teamA === ids[left] && item.teamB === ids[right]) || (item.teamA === ids[right] && item.teamB === ids[left])));
+        if (!complete) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function bracketParticipants(category, qualifiersPerGroup, rankingCriteria = DEFAULT_RANKING_CRITERIA) {
+  const groups = data.groups.filter(group => group.category === category);
+  if (!groups.length) return { error: 'Publica primero los grupos de esta categoría.' };
+  if (!groupStageIsComplete(category, groups)) return { error: 'Cada partido de grupos debe estar finalizado con sets y ganador registrados antes de crear las llaves.' };
+  const criteria = normalizeRankingCriteria(rankingCriteria);
+  const ranked = groups.map(group => ({ group, table: groupTable(group, criteria) }));
+  const qualified = [];
+  for (let place = 0; place < qualifiersPerGroup; place++) {
+    const atPlace = ranked.map(({ group, table }) => {
+      const row = table[place];
+      return row ? { ...row, groupName: group.name, groupPlace: place + 1 } : null;
+    }).filter(Boolean).sort((a, b) => compareAcrossGroups(a, b, criteria));
+    qualified.push(...atPlace);
+  }
+  return { qualified };
+}
+
+function buildBracket(category, qualifiers, settings) {
+  const count = qualifiers.length;
+  let base = 1;
+  while (base * 2 <= count) base *= 2;
+  const extra = count - base;
+  const rounds = [];
+  const nodes = new Map();
+  const makeNode = (round, order, id, teamA = null, teamB = null) => {
+    const node = { id, round, order, roundIndex: rounds.length, teamA, teamB, matchId: null, winnerTeamId: null, nextMatchId: null, nextSlot: null };
+    nodes.set(id, node);
+    return node;
+  };
+  if (extra > 0) {
+    const key = base === 4 ? 'quarterfinal' : base === 2 ? 'semifinal' : 'play_in';
+    const prelim = { key, label: bracketRoundLabel(key), matches: [] };
+    rounds.push(prelim);
+    for (let index = 0; index < extra; index++) {
+      const targetSeed = base - index;
+      const lowerSeed = count - index;
+      const node = makeNode(key, index + 1, `pre-${index + 1}`, qualifiers[targetSeed - 1].teamId, qualifiers[lowerSeed - 1].teamId);
+      node.nextSeed = targetSeed;
+      prelim.matches.push(node);
+    }
+  }
+  const firstKey = bracketRoundKey(base);
+  const mainRound = { key: firstKey, label: bracketRoundLabel(firstKey), matches: [] };
+  rounds.push(mainRound);
+  const seedTeams = new Map();
+  const incoming = new Map();
+  for (let seed = 1; seed <= base; seed++) {
+    if (seed <= base - extra) seedTeams.set(seed, qualifiers[seed - 1].teamId);
+    else incoming.set(seed, `pre-${base - seed + 1}`);
+  }
+  const seedOrder = bracketSeedOrder(base);
+  for (let index = 0; index < seedOrder.length; index += 2) {
+    const matchIndex = index / 2 + 1;
+    const id = `r1-${matchIndex}`;
+    const node = makeNode(firstKey, matchIndex, id, seedTeams.get(seedOrder[index]) || null, seedTeams.get(seedOrder[index + 1]) || null);
+    node.seedA = seedOrder[index]; node.seedB = seedOrder[index + 1];
+    node.sourceA = incoming.get(seedOrder[index]) || null;
+    node.sourceB = incoming.get(seedOrder[index + 1]) || null;
+    mainRound.matches.push(node);
+    for (const side of ['A', 'B']) {
+      const source = node[`source${side}`];
+      if (source) { const parent = nodes.get(source); parent.nextMatchId = node.id; parent.nextSlot = side; }
+    }
+  }
+  let previous = mainRound;
+  while (previous.matches.length > 1) {
+    const key = bracketRoundKey(previous.matches.length);
+    const round = { key, label: bracketRoundLabel(key), matches: [] };
+    rounds.push(round);
+    for (let index = 0; index < previous.matches.length; index += 2) {
+      const node = makeNode(key, index / 2 + 1, `r${rounds.length}-m${index / 2 + 1}`);
+      round.matches.push(node);
+      for (const [side, child] of [['A', previous.matches[index]], ['B', previous.matches[index + 1]]]) {
+        child.nextMatchId = node.id; child.nextSlot = side;
+      }
+    }
+    previous = round;
+  }
+  return {
+    category, generatedAt: new Date().toISOString(), qualifiersPerGroup: settings.qualifiersPerGroup,
+    rankingCriteria: normalizeRankingCriteria(settings.rankingCriteria),
+    qualified: qualifiers.map((team, index) => ({ seed: index + 1, teamId: team.teamId, teamName: team.name, groupName: team.groupName, groupPlace: team.groupPlace, pointsPerMatch: team.played ? Number((team.points / team.played).toFixed(3)) : 0 })),
+    schedule: settings, rounds
+  };
+}
+
+function addMinutesToTime(time, minutes) {
+  const [hours, mins] = String(time || '09:00').split(':').map(Number);
+  const total = (hours * 60 + mins + minutes) % (24 * 60);
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+async function syncBracketMatches(connection, bracket) {
+  const duration = Number(bracket.schedule.durationMinutes || 120);
+  let previousMatches = 0;
+  for (let roundIndex = 0; roundIndex < bracket.rounds.length; roundIndex++) {
+    const round = bracket.rounds[roundIndex];
+    for (const node of round.matches) {
+      if (!node.teamA || !node.teamB || node.teamA === node.teamB) continue;
+      const matchId = `br-${bracket.category}-${node.id}`;
+      const time = addMinutesToTime(bracket.schedule.time, (previousMatches + node.order - 1) * duration);
+      const format = bracket.schedule;
+      await connection.execute(
+        `INSERT INTO matches (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time,
+           status, status_override, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', FALSE, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE team_a_id = IF(status = 'scheduled', VALUES(team_a_id), team_a_id),
+           team_b_id = IF(status = 'scheduled', VALUES(team_b_id), team_b_id)`,
+        [matchId, TOURNAMENT_ID, node.teamA, node.teamB, format.court, format.date || null, `${time}:00`, node.round,
+          duration, format.setsCount, ...[25, 25, 15, 25, 25].map((fallback, index) => Number(format.pointsPerSet?.[index] || fallback))]
+      );
+      node.matchId = matchId;
+    }
+    previousMatches += round.matches.filter(node => !node.bye).length;
+  }
+}
+
+async function saveBracketDocument(connection, bracket) {
+  await connection.execute(
+    `INSERT INTO tournament_brackets (tournament_id, category, bracket_json) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE bracket_json = VALUES(bracket_json)`,
+    [TOURNAMENT_ID, bracket.category, JSON.stringify(bracket)]
+  );
+}
+
+async function advanceBracketMatch(matchId) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [bracketRows] = await connection.execute('SELECT category, bracket_json AS bracketJson FROM tournament_brackets WHERE tournament_id = ? FOR UPDATE', [TOURNAMENT_ID]);
+    let changed = false;
+    for (const row of bracketRows) {
+      const bracket = parseBracketJSON(row.bracketJson);
+      if (!bracket) continue;
+      const node = bracket.rounds.flatMap(round => round.matches).find(item => item.matchId === String(matchId));
+      if (!node) continue;
+      const [matches] = await connection.execute('SELECT status, team_a_id AS teamA, team_b_id AS teamB FROM matches WHERE id = ? AND tournament_id = ?', [matchId, TOURNAMENT_ID]);
+      if (matches[0]?.status !== 'final') continue;
+      const [setRows] = await connection.execute('SELECT points_a, points_b FROM match_sets WHERE match_id = ? ORDER BY set_number', [matchId]);
+      const wonA = setRows.filter(set => Number(set.points_a) > Number(set.points_b)).length;
+      const wonB = setRows.filter(set => Number(set.points_b) > Number(set.points_a)).length;
+      if (wonA === wonB) continue;
+      node.winnerTeamId ||= String(wonA > wonB ? matches[0].teamA : matches[0].teamB);
+      if (node.nextMatchId) {
+        const next = bracket.rounds.flatMap(round => round.matches).find(item => item.id === node.nextMatchId);
+        if (next) next[`team${node.nextSlot}`] = node.winnerTeamId;
+      }
+      await syncBracketMatches(connection, bracket);
+      await saveBracketDocument(connection, bracket);
+      changed = true;
+    }
+    await connection.commit();
+    if (changed) data = await readTournamentData();
+    return changed;
+  } catch (error) { await connection.rollback(); throw error; }
+  finally { connection.release(); }
 }
 
 function bogotaLocalMinute() {
@@ -199,25 +488,41 @@ function bogotaLocalMinute() {
   return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')}`;
 }
 
-async function refreshAutomaticMatchStatuses({ publishChanges = true } = {}) {
+async function refreshAutomaticMatchStatuses({ publishChanges = true, notifyFinished = true } = {}) {
   if (!data.setupComplete) return false;
   const nowInBogota = bogotaLocalMinute();
   const scheduledState = `CASE
     WHEN CONCAT(DATE_FORMAT(scheduled_date, '%Y-%m-%d'), ' ', TIME_FORMAT(scheduled_time, '%H:%i')) > ? THEN 'scheduled'
     WHEN DATE_ADD(TIMESTAMP(scheduled_date, scheduled_time), INTERVAL duration_minutes MINUTE) > ? THEN 'live'
     ELSE 'final' END`;
+  let newlyFinishedIds = [];
+  if (notifyFinished) {
+    const [finishedRows] = await pool.execute(
+      `SELECT id FROM matches WHERE tournament_id = ? AND scheduled_date IS NOT NULL
+        AND status <> 'final' AND status_override = FALSE AND (${scheduledState}) = 'final'`,
+      [TOURNAMENT_ID, nowInBogota, nowInBogota]
+    );
+    newlyFinishedIds = finishedRows.map(row => String(row.id));
+  }
   const [result] = await pool.execute(
     `UPDATE matches SET status = ${scheduledState}
       WHERE tournament_id = ? AND scheduled_date IS NOT NULL AND status_override = FALSE AND status <> ${scheduledState}`,
     [nowInBogota, nowInBogota, TOURNAMENT_ID, nowInBogota, nowInBogota]
   );
   if (!result.affectedRows) return false;
+  for (const matchId of newlyFinishedIds) {
+    try { await advanceBracketMatch(matchId); }
+    catch (error) { console.error(`No se pudo avanzar el ganador de la llave ${matchId}: ${error.message}`); }
+  }
   data = await readTournamentData();
   if (publishChanges) publish();
+  for (const matchId of newlyFinishedIds) setImmediate(() => notifyOrganizerMatchFinished(matchId).catch(error => console.error(`No se pudo preparar el aviso del partido ${matchId}: ${error.message}`)));
   return true;
 }
 
 async function writeTournamentData(next) {
+  const previouslyFinal = new Set(data.matches.filter(match => match.status === 'final').map(match => String(match.id)));
+  const newlyFinalizedIds = next.matches.filter(match => match.status === 'final' && !previouslyFinal.has(String(match.id))).map(match => String(match.id));
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -271,8 +576,13 @@ async function writeTournamentData(next) {
     }
     await connection.commit();
     await refreshAutomaticMatchStatuses({ publishChanges: false });
+    for (const matchId of newlyFinalizedIds) {
+      try { await advanceBracketMatch(matchId); }
+      catch (error) { console.error(`No se pudo avanzar el ganador de la llave ${matchId}: ${error.message}`); }
+    }
     data = await readTournamentData();
     publish();
+    for (const matchId of newlyFinalizedIds) setImmediate(() => notifyOrganizerMatchFinished(matchId).catch(error => console.error(`No se pudo preparar el aviso del partido ${matchId}: ${error.message}`)));
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -419,9 +729,87 @@ setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of failedAttempts) if (entry.resetAt < now) failedAttempts.delete(key);
   for (const [token, session] of sessions) if (session.expiresAt < now) sessions.delete(token);
+  for (const [userId, challenge] of organizerEmailChallenges) if (challenge.expiresAt < now) organizerEmailChallenges.delete(userId);
+  for (const [key, requestedAt] of organizerCodeRequests) if (requestedAt + 10 * 60 * 1000 < now) organizerCodeRequests.delete(key);
 }, 10 * 60 * 1000).unref();
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function emailProviderReady() {
+  return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+}
+
+async function sendEmail({ to, subject, text }) {
+  if (!emailProviderReady()) {
+    throw Object.assign(new Error('Configura RESEND_API_KEY y EMAIL_FROM para activar los correos.'), { statusCode: 503 });
+  }
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: process.env.EMAIL_FROM, to: [to], subject, text })
+  });
+  if (!response.ok) throw Object.assign(new Error('El servicio de correo no pudo enviar el mensaje.'), { statusCode: 503 });
+}
+
+function maskEmail(email) {
+  const [name, domain] = String(email || '').split('@');
+  return name && domain ? `${name.slice(0, 1)}${'*'.repeat(Math.max(2, Math.min(name.length - 1, 8)))}@${domain}` : '';
+}
+
+function newEmailCode() {
+  return String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+}
+
+function hashEmailCode(code) {
+  return crypto.createHash('sha256').update(String(code)).digest('hex');
+}
+
+async function emailOrganizerCode(challenge, destination, purpose) {
+  const code = newEmailCode();
+  await sendEmail({
+    to: destination,
+    subject: 'Confirma un cambio de seguridad en TorneoEnVivo',
+    text: `Código de confirmación: ${code}\n\n${purpose}\n\nEl código vence en 10 minutos. Si no solicitaste este cambio, ignora este mensaje.`
+  });
+  challenge.codeHash = hashEmailCode(code);
+  challenge.expiresAt = Date.now() + 10 * 60 * 1000;
+  challenge.attempts = 0;
+}
+
+async function notifyOrganizerMatchFinished(matchId) {
+  if (!emailProviderReady()) return;
+  const [[organizer]] = await pool.execute(
+    `SELECT id, email FROM users WHERE role = 'organizer' AND is_active = TRUE ORDER BY id LIMIT 1`
+  );
+  if (!organizer?.email) return;
+  const [claimed] = await pool.execute(
+    `UPDATE matches SET finished_notified_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND status = 'final' AND finished_notified_at IS NULL`, [matchId]
+  );
+  if (!claimed.affectedRows) return;
+  try {
+    const [[match]] = await pool.execute(
+      `SELECT m.id, m.category, m.round, m.court, ta.name AS teamA, tb.name AS teamB
+         FROM matches m JOIN teams ta ON ta.id = m.team_a_id JOIN teams tb ON tb.id = m.team_b_id
+        WHERE m.id = ? AND m.tournament_id = ?`, [matchId, TOURNAMENT_ID]
+    );
+    if (!match) return;
+    const [sets] = await pool.execute(
+      'SELECT points_a AS pointsA, points_b AS pointsB FROM match_sets WHERE match_id = ? ORDER BY set_number', [matchId]
+    );
+    const winsA = sets.filter(set => Number(set.pointsA) > Number(set.pointsB)).length;
+    const winsB = sets.filter(set => Number(set.pointsB) > Number(set.pointsA)).length;
+    const setResult = sets.map(set => `${set.pointsA}-${set.pointsB}`).join(', ') || 'Sin parciales registrados';
+    await sendEmail({
+      to: organizer.email,
+      subject: `Partido finalizado: ${match.teamA} vs ${match.teamB}`,
+      text: `El partido terminó.\n\n${match.teamA} ${winsA} - ${winsB} ${match.teamB}\nSets: ${setResult}\nCategoría: ${match.category}\nEtapa: ${match.round}\nCancha: ${match.court}\n\nTorneoEnVivo`
+    });
+  } catch (error) {
+    await pool.execute('UPDATE matches SET finished_notified_at = NULL WHERE id = ?', [matchId]).catch(() => {});
+    console.error(`No se pudo enviar el aviso de partido ${matchId}: ${error.message}`);
+  }
+}
 
 function validateData(candidate) {
   if (!data.setupComplete) return 'Primero crea el torneo desde el panel del organizador.';
@@ -448,7 +836,7 @@ function validateData(candidate) {
     if (match.date && (typeof match.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(match.date))) return 'La fecha de un partido no es válida.';
     if (!['live', 'scheduled', 'final'].includes(match.status)) return 'El estado de un partido no es válido.';
     if (match.statusOverride !== undefined && typeof match.statusOverride !== 'boolean') return 'El modo de estado de un partido no es válido.';
-    if (!['group', 'round_of_16', 'quarterfinal', 'semifinal', 'third_place', 'final'].includes(match.round || 'group')) return 'La etapa de un partido no es válida.';
+    if (!['group', 'play_in', 'round_of_32', 'round_of_16', 'quarterfinal', 'semifinal', 'third_place', 'final'].includes(match.round || 'group')) return 'La etapa de un partido no es válida.';
     if (match.durationMinutes !== undefined && (!Number.isInteger(Number(match.durationMinutes)) || Number(match.durationMinutes) < 15 || Number(match.durationMinutes) > 600)) return 'La duración automática debe estar entre 15 y 600 minutos.';
     const tournamentDays = data.tournamentSettings?.days || [];
     if (!tournamentDays.includes(match.date)) return 'La fecha del partido debe ser uno de los días configurados para el torneo.';
@@ -485,6 +873,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add') {
   if (action !== 'undo' && side !== 0 && side !== 1) return { status: 400, error: 'El equipo seleccionado no es válido.' };
   const connection = await pool.getConnection();
   let transactionOpen = false;
+  let matchFinished = false;
   try {
     await connection.beginTransaction();
     transactionOpen = true;
@@ -570,6 +959,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add') {
         await connection.execute('UPDATE match_sets SET is_current = FALSE WHERE match_id = ? AND set_number = ?', [matchId, setNumber]);
         if (previousSetWins[side] >= Math.floor(Number(match.setsCount || 3) / 2) + 1) {
           await connection.execute('UPDATE matches SET status = ?, status_override = TRUE WHERE id = ?', ['final', matchId]);
+          matchFinished = true;
         } else if (setNumber < Number(match.setsCount || 3)) {
           await connection.execute(
             'INSERT INTO match_sets (match_id, set_number, points_a, points_b, is_current) VALUES (?, ?, 0, 0, TRUE)',
@@ -590,8 +980,13 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add') {
     }
     await connection.commit();
     transactionOpen = false;
+    if (matchFinished) {
+      try { await advanceBracketMatch(matchId); }
+      catch (error) { console.error(`No se pudo avanzar el ganador de la llave ${matchId}: ${error.message}`); }
+    }
     data = await readTournamentData();
     publish();
+    if (matchFinished) setImmediate(() => notifyOrganizerMatchFinished(matchId).catch(error => console.error(`No se pudo preparar el aviso del partido ${matchId}: ${error.message}`)));
     return { status: 200, data, action };
   } catch (error) {
     if (transactionOpen) await connection.rollback();
@@ -605,34 +1000,35 @@ async function readGroupDraftAssignments() {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [draftCountRows] = await connection.execute(
-      `SELECT COUNT(*) AS total FROM tournament_group_assignments
-        WHERE tournament_id = ? AND publication_state = 'draft'`, [TOURNAMENT_ID]
+    await connection.execute(
+      `INSERT IGNORE INTO tournament_group_configurations
+         (tournament_id, publication_state, category, tournament_name, session_name, session_date,
+          team_ids, group_count, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
+       SELECT published.tournament_id, 'draft', published.category, published.tournament_name,
+              published.session_name, published.session_date, published.team_ids, published.group_count,
+              published.sets_count, published.points_set_1, published.points_set_2, published.points_set_3,
+              published.points_set_4, published.points_set_5
+         FROM tournament_group_configurations published
+         LEFT JOIN tournament_group_configurations draft
+           ON draft.tournament_id = published.tournament_id
+          AND draft.publication_state = 'draft' AND draft.category = published.category
+        WHERE published.tournament_id = ? AND published.publication_state = 'published'
+          AND draft.category IS NULL`, [TOURNAMENT_ID]
     );
-    if (Number(draftCountRows[0].total) === 0) {
-      await connection.execute(
-        `INSERT IGNORE INTO tournament_group_assignments
-           (tournament_id, publication_state, team_id, category, group_name)
-         SELECT tournament_id, 'draft', team_id, category, group_name
-           FROM tournament_group_assignments WHERE tournament_id = ? AND publication_state = 'published'`,
-        [TOURNAMENT_ID]
-      );
-    }
-    const [publishedConfigCount] = await connection.execute(
-      `SELECT COUNT(*) AS total FROM tournament_group_configurations
-        WHERE tournament_id = ? AND publication_state = 'draft'`, [TOURNAMENT_ID]
+    await connection.execute(
+      `INSERT IGNORE INTO tournament_group_assignments
+         (tournament_id, publication_state, team_id, category, group_name)
+       SELECT published.tournament_id, 'draft', published.team_id, published.category, published.group_name
+         FROM tournament_group_assignments published
+         JOIN tournament_group_configurations published_config
+           ON published_config.tournament_id = published.tournament_id
+          AND published_config.publication_state = 'published' AND published_config.category = published.category
+         LEFT JOIN tournament_group_configurations draft
+           ON draft.tournament_id = published.tournament_id
+          AND draft.publication_state = 'draft' AND draft.category = published.category
+        WHERE published.tournament_id = ? AND published.publication_state = 'published'
+          AND draft.category IS NULL`, [TOURNAMENT_ID]
     );
-    if (Number(publishedConfigCount[0].total) === 0) {
-      await connection.execute(
-        `INSERT IGNORE INTO tournament_group_configurations
-           (tournament_id, publication_state, category, tournament_name, session_name, session_date,
-            team_ids, group_count, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
-         SELECT tournament_id, 'draft', category, tournament_name, session_name, session_date,
-                team_ids, group_count, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5
-           FROM tournament_group_configurations
-          WHERE tournament_id = ? AND publication_state = 'published'`, [TOURNAMENT_ID]
-      );
-    }
     const [rows] = await connection.execute(
       `SELECT t.id AS teamId, t.name AS teamName, t.category, a.group_name AS groupName
          FROM teams t LEFT JOIN tournament_group_assignments a
@@ -798,10 +1194,13 @@ async function generateRandomGroups(category, groupCount, participantIds) {
   } finally { connection.release(); }
 }
 
-async function publishGroupDraft() {
-  const configs = await readGroupDraftConfigurations();
-  if (!configs.length) return { status: 409, error: 'Configura una jornada y elige sus equipos antes de publicar.' };
-  for (const config of configs) {
+async function publishGroupDraft(category) {
+  if (!VALID_CATEGORIES.has(category)) return { status: 400, error: 'Selecciona una categoría válida para publicar.' };
+  const [[activeBracket]] = await pool.execute('SELECT category FROM tournament_brackets WHERE tournament_id = ? AND category = ? LIMIT 1', [TOURNAMENT_ID, category]);
+  if (activeBracket) return { status: 409, error: `Retira primero las llaves de ${category}; los grupos de otras categorías se pueden publicar sin cambiarlas.` };
+  const config = (await readGroupDraftConfigurations()).find(item => item.category === category);
+  if (!config) return { status: 409, error: 'Configura la jornada y elige sus equipos antes de publicar.' };
+  {
     const expected = new Set(config.teamIds);
     const [rows] = await pool.execute(
       `SELECT team_id AS teamId, group_name AS groupName FROM tournament_group_assignments
@@ -816,12 +1215,12 @@ async function publishGroupDraft() {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    await connection.execute("DELETE FROM tournament_group_assignments WHERE tournament_id = ? AND publication_state = 'published'", [TOURNAMENT_ID]);
-    await connection.execute("DELETE FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'published'", [TOURNAMENT_ID]);
+    await connection.execute("DELETE FROM tournament_group_assignments WHERE tournament_id = ? AND publication_state = 'published' AND category = ?", [TOURNAMENT_ID, category]);
+    await connection.execute("DELETE FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'published' AND category = ?", [TOURNAMENT_ID, category]);
     await connection.execute(
       `INSERT INTO tournament_group_assignments (tournament_id, publication_state, team_id, category, group_name)
        SELECT tournament_id, 'published', team_id, category, group_name FROM tournament_group_assignments
-        WHERE tournament_id = ? AND publication_state = 'draft'`, [TOURNAMENT_ID]
+        WHERE tournament_id = ? AND publication_state = 'draft' AND category = ?`, [TOURNAMENT_ID, category]
     );
     await connection.execute(
       `INSERT INTO tournament_group_configurations
@@ -829,7 +1228,8 @@ async function publishGroupDraft() {
           group_count, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
        SELECT tournament_id, 'published', category, tournament_name, session_name, session_date, team_ids,
               group_count, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5
-         FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'draft'`, [TOURNAMENT_ID]
+         FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'draft' AND category = ?`,
+      [TOURNAMENT_ID, category]
     );
     await connection.commit();
     data = await readTournamentData();
@@ -859,12 +1259,23 @@ async function createTournament(body) {
   const days = normalizeTournamentDays(body?.days).sort();
   const setsCount = Number(body?.setsCount);
   const pointsPerSet = Array.isArray(body?.pointsPerSet) ? body.pointsPerSet.map(Number) : [];
+  const bracketSettingsInput = body?.bracketSettings && typeof body.bracketSettings === 'object' ? body.bracketSettings : {};
+  const qualifiersPerGroup = bracketSettingsInput.qualifiersPerGroup === undefined ? 2 : Number(bracketSettingsInput.qualifiersPerGroup);
+  const rankingCriteria = normalizeRankingCriteria(bracketSettingsInput.rankingCriteria);
   if (!name || name.length > 100) return { status: 400, error: 'Escribe un nombre de torneo de hasta 100 caracteres.' };
   if (!branches.length || branches.some(branch => !VALID_BRANCHES.has(branch))) return { status: 400, error: 'Selecciona al menos una rama válida.' };
   if (!ageCategories.length || ageCategories.some(age => !VALID_AGE_CATEGORIES.has(age))) return { status: 400, error: 'Selecciona al menos una categoría por edad.' };
   if (!days.length || days.length > 100 || days.some(day => !isCalendarDate(day))) return { status: 400, error: 'Agrega al menos una fecha válida para el torneo.' };
   if (![1, 3, 5].includes(setsCount)) return { status: 400, error: 'El formato disponible es de 1, 3 o 5 sets.' };
   if (pointsPerSet.length !== setsCount || pointsPerSet.some(points => !Number.isInteger(points) || points < 1 || points > 97)) return { status: 400, error: 'Indica entre 1 y 97 puntos para cada set seleccionado.' };
+  if (!Number.isInteger(qualifiersPerGroup) || qualifiersPerGroup < 1 || qualifiersPerGroup > 8) return { status: 400, error: 'Elige entre 1 y 8 equipos clasificados por grupo.' };
+  if (bracketSettingsInput.rankingCriteria !== undefined
+    && (!Array.isArray(bracketSettingsInput.rankingCriteria)
+      || bracketSettingsInput.rankingCriteria.length !== DEFAULT_RANKING_CRITERIA.length
+      || new Set(bracketSettingsInput.rankingCriteria.map(String)).size !== DEFAULT_RANKING_CRITERIA.length
+      || bracketSettingsInput.rankingCriteria.some(criterion => !VALID_RANKING_CRITERIA.has(String(criterion))))) {
+    return { status: 400, error: 'Elige una sola vez cada criterio: rendimiento, sets y puntos.' };
+  }
   const targets = [25, 25, 15, 25, 25].map((fallback, index) => pointsPerSet[index] ?? fallback);
   const slugBase = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 98) || 'torneo';
   const connection = await pool.getConnection();
@@ -872,10 +1283,10 @@ async function createTournament(body) {
     await connection.beginTransaction();
     await connection.execute(
       `UPDATE tournaments SET name = ?, slug = ?, setup_complete = TRUE,
-         selected_branches = ?, age_categories = ?, tournament_days = ?, sets_count = ?,
+         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, sets_count = ?,
          points_set_1 = ?, points_set_2 = ?, points_set_3 = ?, points_set_4 = ?, points_set_5 = ?, status = 'active'
        WHERE id = ?`,
-      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), setsCount, ...targets, TOURNAMENT_ID]
+      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), setsCount, ...targets, TOURNAMENT_ID]
     );
     await connection.commit();
     data = await readTournamentData();
@@ -896,12 +1307,14 @@ async function resetTournament() {
     );
     await connection.execute('DELETE FROM tournament_group_assignments WHERE tournament_id = ?', [TOURNAMENT_ID]);
     await connection.execute('DELETE FROM tournament_group_configurations WHERE tournament_id = ?', [TOURNAMENT_ID]);
+    await connection.execute('DELETE FROM tournament_brackets WHERE tournament_id = ?', [TOURNAMENT_ID]);
     await connection.execute('DELETE FROM matches WHERE tournament_id = ?', [TOURNAMENT_ID]);
     await connection.execute('DELETE FROM teams WHERE tournament_id = ?', [TOURNAMENT_ID]);
     await connection.execute("DELETE FROM users WHERE role = 'referee' AND id NOT IN (SELECT referee_user_id FROM score_events)");
     await connection.execute(
       `UPDATE tournaments SET name = 'Torneo pendiente', slug = ?, description = NULL, setup_complete = FALSE,
          selected_branches = NULL, age_categories = NULL, tournament_days = NULL, sets_count = 3,
+         bracket_settings = JSON_OBJECT('qualifiersPerGroup', 2, 'rankingCriteria', JSON_ARRAY('performance', 'sets', 'points')),
          points_set_1 = 25, points_set_2 = 25, points_set_3 = 15, points_set_4 = 25, points_set_5 = 25,
          status = 'planned' WHERE id = ?`, [`torneo-pendiente-${TOURNAMENT_ID}`, TOURNAMENT_ID]
     );
@@ -916,6 +1329,193 @@ async function resetTournament() {
     await connection.rollback();
     throw error;
   } finally { connection.release(); }
+}
+
+async function generateBracketForCategory(body) {
+  const category = String(body.category || '');
+  if (!tournamentCategorySet().has(category)) return { status: 400, error: 'Selecciona una categoría válida del torneo.' };
+  const defaultBracketSettings = data.tournamentSettings?.bracketSettings || normalizeBracketSettings(null);
+  const qualifiersPerGroup = body.qualifiersPerGroup === undefined ? defaultBracketSettings.qualifiersPerGroup : Number(body.qualifiersPerGroup);
+  if (!Number.isInteger(qualifiersPerGroup) || qualifiersPerGroup < 1 || qualifiersPerGroup > 8) return { status: 400, error: 'Elige entre 1 y 8 equipos clasificados por grupo.' };
+  const rankingCriteria = body.rankingCriteria === undefined
+    ? defaultBracketSettings.rankingCriteria : normalizeRankingCriteria(body.rankingCriteria);
+  if (body.rankingCriteria !== undefined
+    && (!Array.isArray(body.rankingCriteria)
+      || body.rankingCriteria.length !== DEFAULT_RANKING_CRITERIA.length
+      || new Set(body.rankingCriteria.map(String)).size !== DEFAULT_RANKING_CRITERIA.length
+      || body.rankingCriteria.some(criterion => !VALID_RANKING_CRITERIA.has(String(criterion))))) {
+    return { status: 400, error: 'Elige una sola vez cada criterio: rendimiento, sets y puntos.' };
+  }
+  const date = String(body.date || '');
+  const time = String(body.time || '');
+  const court = String(body.court || '').trim();
+  const durationMinutes = Number(body.durationMinutes || 120);
+  if (!data.tournamentSettings.days.includes(date)) return { status: 400, error: 'Selecciona uno de los días configurados para el torneo.' };
+  if (!/^\d{2}:\d{2}$/.test(time) || Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59) return { status: 400, error: 'Escribe una hora válida.' };
+  if (!court || court.length > 45) return { status: 400, error: 'Escribe el nombre de la cancha (máximo 45 caracteres).' };
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 600) return { status: 400, error: 'La duración debe estar entre 15 y 600 minutos.' };
+  const result = bracketParticipants(category, qualifiersPerGroup, rankingCriteria);
+  if (result.error) return { status: 409, error: result.error };
+  if (result.qualified.length < 2 || result.qualified.length > 32) return { status: 409, error: 'La llave necesita entre 2 y 32 clasificados. Ajusta cuántos avanzan por grupo.' };
+  const groupConfig = data.groupConfigs.find(item => item.category === category) || {};
+  const setsCount = Number(groupConfig.setsCount || data.tournamentSettings.setsCount || 3);
+  const pointsPerSet = groupConfig.pointsPerSet || data.tournamentSettings.pointsPerSet || [25, 25, 15, 25, 25];
+  const schedule = { qualifiersPerGroup, rankingCriteria, date, time, court, durationMinutes, setsCount, pointsPerSet };
+  const bracket = buildBracket(category, result.qualified.map(team => ({ ...team, teamId: team.id })), schedule);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [oldRows] = await connection.execute('SELECT bracket_json AS bracketJson FROM tournament_brackets WHERE tournament_id = ? AND category = ? FOR UPDATE', [TOURNAMENT_ID, category]);
+    const previous = parseBracketJSON(oldRows[0]?.bracketJson);
+    if (previous) {
+      const ids = previous.rounds.flatMap(round => round.matches).map(node => node.matchId).filter(Boolean);
+      if (ids.length) {
+        const placeholders = ids.map(() => '?').join(', ');
+        const [played] = await connection.execute(`SELECT id, status FROM matches WHERE id IN (${placeholders})`, ids);
+        if (played.some(match => match.status !== 'scheduled')) {
+          await connection.rollback();
+          return { status: 409, error: 'Esta llave ya tiene partidos en vivo o finalizados. No se puede reemplazar para conservar sus resultados.' };
+        }
+        await connection.execute(`DELETE FROM matches WHERE id IN (${placeholders})`, ids);
+      }
+    }
+    await syncBracketMatches(connection, bracket);
+    await saveBracketDocument(connection, bracket);
+    await connection.commit();
+    data = await readTournamentData();
+    publish();
+    return { status: 200, bracket };
+  } catch (error) { await connection.rollback(); throw error; }
+  finally { connection.release(); }
+}
+
+async function updateBracketQualifiers(category, body) {
+  const requestedIds = Array.isArray(body?.teamIds) ? body.teamIds.map(String) : [];
+  if (new Set(requestedIds).size !== requestedIds.length) return { status: 400, error: 'No puedes elegir al mismo equipo dos veces.' };
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      'SELECT bracket_json AS bracketJson FROM tournament_brackets WHERE tournament_id = ? AND category = ? FOR UPDATE',
+      [TOURNAMENT_ID, category]
+    );
+    const previous = parseBracketJSON(rows[0]?.bracketJson);
+    if (!previous) { await connection.rollback(); return { status: 404, error: 'Todavía no hay llaves creadas para esta categoría.' }; }
+    const previousNodes = previous.rounds.flatMap(round => round.matches);
+    const matchIds = previousNodes.map(node => node.matchId).filter(Boolean);
+    if (matchIds.length) {
+      const placeholders = matchIds.map(() => '?').join(', ');
+      const [matches] = await connection.execute(`SELECT id, status FROM matches WHERE id IN (${placeholders}) FOR UPDATE`, matchIds);
+      if (matches.some(match => match.status !== 'scheduled')) {
+        await connection.rollback();
+        return { status: 409, error: 'Solo puedes cambiar los clasificados antes de iniciar un partido de esta llave.' };
+      }
+      await connection.execute(`DELETE FROM matches WHERE id IN (${placeholders})`, matchIds);
+    }
+    const currentCount = (previous.qualified || []).length;
+    if (requestedIds.length !== currentCount || requestedIds.length < 2 || requestedIds.length > 32) {
+      await connection.rollback();
+      return { status: 400, error: `Selecciona exactamente ${currentCount} equipos para conservar el tamaño de la llave.` };
+    }
+    const groups = data.groups.filter(group => group.category === category);
+    const criteria = normalizeRankingCriteria(previous.rankingCriteria || previous.schedule?.rankingCriteria);
+    const candidateRows = groups.flatMap(group => groupTable(group, criteria).map((team, index) => ({
+      ...team, teamId: String(team.id), groupName: group.name, groupPlace: index + 1
+    })));
+    const candidateMap = new Map(candidateRows.map(team => [team.teamId, team]));
+    const selected = requestedIds.map(id => candidateMap.get(id));
+    if (selected.some(team => !team)) {
+      await connection.rollback();
+      return { status: 400, error: 'Los clasificados deben pertenecer a los grupos publicados de esta categoría.' };
+    }
+    const bracket = buildBracket(category, selected, {
+      ...previous.schedule,
+      qualifiersPerGroup: previous.qualifiersPerGroup,
+      rankingCriteria: criteria
+    });
+    await syncBracketMatches(connection, bracket);
+    await saveBracketDocument(connection, bracket);
+    await connection.commit();
+    data = await readTournamentData();
+    publish();
+    return { status: 200, bracket };
+  } catch (error) { await connection.rollback(); throw error; }
+  finally { connection.release(); }
+}
+
+async function editBracketMatch(category, nodeId, body) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute('SELECT bracket_json AS bracketJson FROM tournament_brackets WHERE tournament_id = ? AND category = ? FOR UPDATE', [TOURNAMENT_ID, category]);
+    const bracket = parseBracketJSON(rows[0]?.bracketJson);
+    if (!bracket) { await connection.rollback(); return { status: 404, error: 'Todavía no hay llaves creadas para esta categoría.' }; }
+    const round = bracket.rounds.find(item => item.matches.some(match => match.id === nodeId));
+    const node = round?.matches.find(match => match.id === nodeId);
+    if (!node) { await connection.rollback(); return { status: 404, error: 'No se encontró ese cruce.' }; }
+    if (body.winnerTeamId !== undefined) {
+      const winnerTeamId = String(body.winnerTeamId);
+      if (![node.teamA, node.teamB].includes(winnerTeamId) || !node.matchId) { await connection.rollback(); return { status: 400, error: 'El ganador debe ser uno de los equipos del cruce.' }; }
+      const [matchRows] = await connection.execute('SELECT status FROM matches WHERE id = ? AND tournament_id = ? FOR UPDATE', [node.matchId, TOURNAMENT_ID]);
+      if (matchRows[0]?.status !== 'final') { await connection.rollback(); return { status: 409, error: 'La corrección manual se habilita después de finalizar el partido.' }; }
+      const next = node.nextMatchId
+        ? bracket.rounds.flatMap(item => item.matches).find(match => match.id === node.nextMatchId) : null;
+      if (next?.matchId) {
+        const [futureRows] = await connection.execute('SELECT status FROM matches WHERE id = ? FOR UPDATE', [next.matchId]);
+        if (futureRows[0] && futureRows[0].status !== 'scheduled') { await connection.rollback(); return { status: 409, error: 'No se puede corregir este ganador porque el partido siguiente ya está en vivo o finalizado.' }; }
+      }
+      if (next) { next[`team${node.nextSlot}`] = winnerTeamId; next.winnerTeamId = null; }
+      node.winnerTeamId = winnerTeamId;
+    } else {
+      const teamA = String(body.teamA || ''), teamB = String(body.teamB || '');
+      if (!teamA || !teamB || teamA === teamB) { await connection.rollback(); return { status: 400, error: 'El cruce necesita dos equipos diferentes.' }; }
+      const allowed = new Set((bracket.qualified || []).map(item => String(item.teamId)));
+      if (!allowed.has(teamA) || !allowed.has(teamB)) { await connection.rollback(); return { status: 400, error: 'Solo puedes elegir equipos clasificados en esta llave.' }; }
+      const teamCategoryRows = await connection.execute('SELECT id FROM teams WHERE tournament_id = ? AND category = ? AND id IN (?, ?)', [TOURNAMENT_ID, category, teamA, teamB]);
+      if (teamCategoryRows[0].length !== 2) { await connection.rollback(); return { status: 400, error: 'Los equipos deben pertenecer a esta categoría.' }; }
+      if (round.matches.some(other => other.id !== node.id && [other.teamA, other.teamB].some(id => id === teamA || id === teamB))) {
+        await connection.rollback(); return { status: 409, error: 'Un equipo no puede aparecer en dos cruces de la misma ronda.' };
+      }
+      if (node.matchId) {
+        const [matchRows] = await connection.execute('SELECT status FROM matches WHERE id = ? AND tournament_id = ? FOR UPDATE', [node.matchId, TOURNAMENT_ID]);
+        if (matchRows[0]?.status !== 'scheduled') { await connection.rollback(); return { status: 409, error: 'Solo puedes editar el cruce antes de iniciar el partido.' }; }
+      }
+      node.teamA = teamA; node.teamB = teamB; node.winnerTeamId = null;
+    }
+    await syncBracketMatches(connection, bracket);
+    await saveBracketDocument(connection, bracket);
+    await connection.commit();
+    data = await readTournamentData();
+    publish();
+    return { status: 200, bracket };
+  } catch (error) { await connection.rollback(); throw error; }
+  finally { connection.release(); }
+}
+
+async function deleteBracketCategory(category) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute('SELECT bracket_json AS bracketJson FROM tournament_brackets WHERE tournament_id = ? AND category = ? FOR UPDATE', [TOURNAMENT_ID, category]);
+    const bracket = parseBracketJSON(rows[0]?.bracketJson);
+    if (!bracket) { await connection.rollback(); return { status: 404, error: 'No hay una llave para retirar en esa categoría.' }; }
+    const ids = bracket.rounds.flatMap(round => round.matches).map(node => node.matchId).filter(Boolean);
+    if (ids.length) {
+      const placeholders = ids.map(() => '?').join(', ');
+      const [matches] = await connection.execute(`SELECT id, status FROM matches WHERE id IN (${placeholders})`, ids);
+      if (matches.some(match => match.status !== 'scheduled')) {
+        await connection.rollback();
+        return { status: 409, error: 'La llave tiene partidos en vivo o finalizados; no se puede retirar para conservar sus resultados.' };
+      }
+      await connection.execute(`DELETE FROM matches WHERE id IN (${placeholders})`, ids);
+    }
+    await connection.execute('DELETE FROM tournament_brackets WHERE tournament_id = ? AND category = ?', [TOURNAMENT_ID, category]);
+    await connection.commit();
+    data = await readTournamentData();
+    publish();
+    return { status: 200 };
+  } catch (error) { await connection.rollback(); throw error; }
+  finally { connection.release(); }
 }
 
 async function handleAPI(request, response, url) {
@@ -933,6 +1533,36 @@ async function handleAPI(request, response, url) {
     return sendJSON(response, 200, { role: body.role, name: account.name }, { 'Set-Cookie': startSession(body.role, account.name, secureCookie, account.id) });
   }
   if (url.pathname === '/api/data' && request.method === 'GET') return sendJSON(response, 200, data);
+  if (url.pathname === '/api/admin/brackets' && request.method === 'GET') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    if (!data.setupComplete) return sendJSON(response, 409, { error: 'Primero crea el torneo.' });
+    return sendJSON(response, 200, { brackets: data.brackets || [] });
+  }
+  if (url.pathname === '/api/admin/brackets/generate' && request.method === 'POST') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    if (!data.setupComplete) return sendJSON(response, 409, { error: 'Primero crea el torneo.' });
+    const result = await generateBracketForCategory(await readJSON(request));
+    return sendJSON(response, result.status, result.error ? { error: result.error } : result);
+  }
+  const bracketQualifiersPath = url.pathname.match(/^\/api\/admin\/brackets\/([^/]+)\/qualifiers$/);
+  if (bracketQualifiersPath && request.method === 'PUT') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const result = await updateBracketQualifiers(decodeURIComponent(bracketQualifiersPath[1]), await readJSON(request));
+    return sendJSON(response, result.status, result.error ? { error: result.error } : result);
+  }
+  const bracketMatchPath = url.pathname.match(/^\/api\/admin\/brackets\/([^/]+)\/matches\/([^/]+)$/);
+  if (bracketMatchPath && request.method === 'PUT') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const category = decodeURIComponent(bracketMatchPath[1]);
+    const result = await editBracketMatch(category, decodeURIComponent(bracketMatchPath[2]), await readJSON(request));
+    return sendJSON(response, result.status, result.error ? { error: result.error } : result);
+  }
+  const bracketPath = url.pathname.match(/^\/api\/admin\/brackets\/([^/]+)$/);
+  if (bracketPath && request.method === 'DELETE') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const result = await deleteBracketCategory(decodeURIComponent(bracketPath[1]));
+    return sendJSON(response, result.status, result.error ? { error: result.error } : result);
+  }
   if (url.pathname === '/api/events' && request.method === 'GET') return handleEvents(request, response);
   if (url.pathname === '/api/admin/tournament' && request.method === 'POST') {
     if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
@@ -976,14 +1606,20 @@ async function handleAPI(request, response, url) {
   if (url.pathname === '/api/admin/groups/publish' && request.method === 'POST') {
     if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
     if (!data.setupComplete) return sendJSON(response, 409, { error: 'Primero crea el torneo.' });
-    const result = await publishGroupDraft();
+    const body = await readJSON(request);
+    const result = await publishGroupDraft(String(body.category || ''));
     return sendJSON(response, result.status, result.error ? { error: result.error } : { data: result.data, assignments: result.assignments });
   }
-  if (url.pathname === '/api/admin/groups/publication' && request.method === 'DELETE') {
+  const groupPublicationPath = url.pathname.match(/^\/api\/admin\/groups\/publication\/([^/]+)$/);
+  if (groupPublicationPath && request.method === 'DELETE') {
     if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
     if (!data.setupComplete) return sendJSON(response, 409, { error: 'Primero crea el torneo.' });
-    await pool.execute("DELETE FROM tournament_group_assignments WHERE tournament_id = ? AND publication_state = 'published'", [TOURNAMENT_ID]);
-    await pool.execute("DELETE FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'published'", [TOURNAMENT_ID]);
+    const category = decodeURIComponent(groupPublicationPath[1]);
+    if (!VALID_CATEGORIES.has(category)) return sendJSON(response, 400, { error: 'Selecciona una categoría válida.' });
+    const [[activeBracket]] = await pool.execute('SELECT category FROM tournament_brackets WHERE tournament_id = ? AND category = ? LIMIT 1', [TOURNAMENT_ID, category]);
+    if (activeBracket) return sendJSON(response, 409, { error: `Retira primero las llaves de ${category} para quitar sus grupos publicados.` });
+    await pool.execute("DELETE FROM tournament_group_assignments WHERE tournament_id = ? AND publication_state = 'published' AND category = ?", [TOURNAMENT_ID, category]);
+    await pool.execute("DELETE FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'published' AND category = ?", [TOURNAMENT_ID, category]);
     data = await readTournamentData();
     publish();
     return sendJSON(response, 200, { data, assignments: await readGroupDraftAssignments() });
@@ -999,6 +1635,123 @@ async function handleAPI(request, response, url) {
         ORDER BY u.is_active DESC, u.display_name, u.id`
     );
     return sendJSON(response, 200, { referees: referees.map(user => ({ ...user, id: String(user.id), isActive: Boolean(user.isActive), scoreEvents: Number(user.scoreEvents) })) });
+  }
+  if (url.pathname === '/api/admin/account' && request.method === 'GET') {
+    const session = requestSession(request);
+    if (session?.role !== 'admin') return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const [[organizer]] = await pool.execute(
+      "SELECT username, email FROM users WHERE id = ? AND role = 'organizer' AND is_active = TRUE LIMIT 1", [session.userId]
+    );
+    if (!organizer) return sendJSON(response, 404, { error: 'No se encontró la cuenta del organizador.' });
+    return sendJSON(response, 200, { username: organizer.username || '', email: organizer.email || '', emailConfigured: emailProviderReady() });
+  }
+  if (url.pathname === '/api/admin/account/request' && request.method === 'POST') {
+    const session = requestSession(request);
+    if (session?.role !== 'admin') return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const origin = request.headers.origin;
+    try {
+      if (!origin || new URL(origin).host.toLowerCase() !== String(request.headers.host || '').toLowerCase()) {
+        return sendJSON(response, 403, { error: 'La solicitud debe originarse en esta misma página.' });
+      }
+    } catch (_) { return sendJSON(response, 403, { error: 'La solicitud debe originarse en esta misma página.' }); }
+    const userId = Number(session.userId);
+    const rateKey = `account-code|${userId}`;
+    const lastRequestAt = organizerCodeRequests.get(rateKey) || 0;
+    if (Date.now() - lastRequestAt < 60 * 1000) return sendJSON(response, 429, { error: 'Espera un minuto antes de solicitar otro código.' });
+    if (!emailProviderReady()) return sendJSON(response, 503, { error: 'El envío de correo aún no está configurado. La organización debe configurar RESEND_API_KEY y EMAIL_FROM en Render.' });
+    const body = await readJSON(request);
+    const [[organizer]] = await pool.execute(
+      `SELECT id, username, email, password_salt, password_hash
+         FROM users WHERE id = ? AND role = 'organizer' AND is_active = TRUE LIMIT 1`, [userId]
+    );
+    if (!organizer) return sendJSON(response, 404, { error: 'No se encontró la cuenta del organizador.' });
+    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const currentValid = await verifyPassword(currentPassword, { salt: organizer.password_salt, hash: organizer.password_hash });
+    if (!currentValid) return sendJSON(response, 401, { error: 'La contraseña actual no es correcta.' });
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+    const confirmPassword = typeof body.confirmPassword === 'string' ? body.confirmPassword : '';
+    if (username.length < 3 || username.length > 64) return sendJSON(response, 400, { error: 'El usuario debe tener entre 3 y 64 caracteres.' });
+    if (email.length > 120 || !EMAIL_PATTERN.test(email)) return sendJSON(response, 400, { error: 'Escribe un correo electrónico válido para el organizador.' });
+    if (newPassword || confirmPassword) {
+      if (newPassword.length < 12 || newPassword.length > 128) return sendJSON(response, 400, { error: 'La nueva contraseña debe tener entre 12 y 128 caracteres.' });
+      if (newPassword !== confirmPassword) return sendJSON(response, 400, { error: 'Las nuevas contraseñas no coinciden.' });
+    }
+    const changed = username !== organizer.username || email !== (organizer.email || '') || Boolean(newPassword);
+    if (!changed) return sendJSON(response, 400, { error: 'No hay cambios nuevos para confirmar.' });
+    const [usernameConflict] = await pool.execute('SELECT id FROM users WHERE username = ? AND id <> ? LIMIT 1', [username, userId]);
+    if (usernameConflict.length) return sendJSON(response, 409, { error: 'Ese nombre de usuario ya está en uso.' });
+    const [emailConflict] = await pool.execute('SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1', [email, userId]);
+    if (emailConflict.length) return sendJSON(response, 409, { error: 'Ese correo ya está asociado a otra cuenta.' });
+    const destination = organizer.email || email;
+    const challenge = {
+      userId, username, email, stage: organizer.email && organizer.email.toLowerCase() !== email ? 'old_email' : 'apply',
+      password: null, expiresAt: 0, attempts: 0
+    };
+    if (newPassword) challenge.password = await hashPassword(newPassword);
+    try {
+      await emailOrganizerCode(challenge, destination, 'Alguien solicitó cambiar los datos de acceso del organizador.');
+    } catch (error) {
+      return sendJSON(response, error.statusCode || 503, { error: error.message || 'No se pudo enviar el código.' });
+    }
+    organizerEmailChallenges.set(userId, challenge);
+    organizerCodeRequests.set(rateKey, Date.now());
+    return sendJSON(response, 200, { ok: true, emailMasked: maskEmail(destination) });
+  }
+  if (url.pathname === '/api/admin/account/confirm' && request.method === 'POST') {
+    const session = requestSession(request);
+    if (session?.role !== 'admin') return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const origin = request.headers.origin;
+    try {
+      if (!origin || new URL(origin).host.toLowerCase() !== String(request.headers.host || '').toLowerCase()) {
+        return sendJSON(response, 403, { error: 'La solicitud debe originarse en esta misma página.' });
+      }
+    } catch (_) { return sendJSON(response, 403, { error: 'La solicitud debe originarse en esta misma página.' }); }
+    const userId = Number(session.userId);
+    const challenge = organizerEmailChallenges.get(userId);
+    if (!challenge || challenge.expiresAt < Date.now()) {
+      organizerEmailChallenges.delete(userId);
+      return sendJSON(response, 410, { error: 'El código venció o ya no está activo. Solicita uno nuevo.' });
+    }
+    if (challenge.attempts >= 5) {
+      organizerEmailChallenges.delete(userId);
+      return sendJSON(response, 429, { error: 'Se agotaron los intentos. Solicita un código nuevo.' });
+    }
+    const body = await readJSON(request);
+    const providedCode = typeof body.code === 'string' ? body.code.trim() : '';
+    if (!/^\d{6}$/.test(providedCode) || !constantTimeEqual(hashEmailCode(providedCode), challenge.codeHash)) {
+      challenge.attempts++;
+      return sendJSON(response, 400, { error: 'El código no es válido. Revisa el correo e inténtalo otra vez.' });
+    }
+    if (challenge.stage === 'old_email') {
+      challenge.stage = 'apply';
+      try {
+        await emailOrganizerCode(challenge, challenge.email, 'Confirma que tienes acceso al nuevo correo del organizador.');
+      } catch (error) {
+        organizerEmailChallenges.delete(userId);
+        return sendJSON(response, error.statusCode || 503, { error: error.message || 'No se pudo verificar el nuevo correo. Solicita el cambio de nuevo.' });
+      }
+      return sendJSON(response, 200, { nextStep: 'new_email', emailMasked: maskEmail(challenge.email) });
+    }
+    try {
+      const [result] = await pool.execute(
+        `UPDATE users SET username = ?, email = ?,
+           password_salt = COALESCE(?, password_salt), password_hash = COALESCE(?, password_hash)
+          WHERE id = ? AND role = 'organizer' AND is_active = TRUE`,
+        [challenge.username, challenge.email, challenge.password?.salt || null, challenge.password?.hash || null, userId]
+      );
+      if (!result.affectedRows) return sendJSON(response, 404, { error: 'No se encontró la cuenta del organizador.' });
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') return sendJSON(response, 409, { error: 'El usuario o correo ya está asociado a otra cuenta.' });
+      throw error;
+    }
+    organizerEmailChallenges.delete(userId);
+    for (const [token, activeSession] of sessions) if (Number(activeSession.userId) === userId) sessions.delete(token);
+    const secureCookie = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    return sendJSON(response, 200, { ok: true, username: challenge.username, email: challenge.email }, {
+      'Set-Cookie': startSession('admin', challenge.username, secureCookie, userId)
+    });
   }
   const refereeMatch = url.pathname.match(/^\/api\/admin\/referees\/(\d+)$/);
   if (refereeMatch && request.method === 'DELETE') {
@@ -1097,6 +1850,22 @@ async function handleAPI(request, response, url) {
   if (url.pathname === '/api/data' && request.method === 'PUT') {
     if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
     const candidate = await readJSON(request);
+    const protectedBracketMatchIds = (data.brackets || []).flatMap(bracket => bracket.rounds.flatMap(round => round.matches.map(match => match.matchId).filter(Boolean)));
+    if (protectedBracketMatchIds.some(id => !candidate.matches.some(match => String(match.id) === String(id)))) {
+      return sendJSON(response, 409, { error: 'No se puede eliminar un partido de llave desde Partidos. Administra el cuadro en la pestaña Llaves para conservar sus enlaces y resultados.' });
+    }
+    for (const bracket of data.brackets || []) {
+      const participants = new Set((bracket.qualified || []).map(team => String(team.teamId)));
+      const proposedTeams = new Map(candidate.teams.map(team => [String(team.id), team]));
+      if ([...participants].some(id => !proposedTeams.has(id) || proposedTeams.get(id).category !== bracket.category)) {
+        return sendJSON(response, 409, { error: 'No se puede quitar ni cambiar de categoría a un equipo clasificado. Retira primero la llave desde su pestaña.' });
+      }
+      for (const node of bracket.rounds.flatMap(round => round.matches)) {
+        if (node.matchId && candidate.matches.find(match => String(match.id) === String(node.matchId))?.round !== node.round) {
+          return sendJSON(response, 409, { error: 'La etapa de un partido de llave no se puede cambiar desde Partidos. Conserva sus cruces en la pestaña Llaves.' });
+        }
+      }
+    }
     const validationError = validateData(candidate);
     if (validationError) return sendJSON(response, 400, { error: validationError });
     await writeTournamentData(candidate);
@@ -1119,7 +1888,7 @@ const contentTypes = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp'
 };
-const publicFiles = new Set(['index.html', 'styles.css', 'auth.css', 'app.js']);
+const publicFiles = new Set(['index.html', 'styles.css', 'auth.css', 'app.js', 'logo-torneoenvivo.svg']);
 
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
@@ -1145,7 +1914,7 @@ const port = Number(process.env.PORT || 3000);
 async function startServer() {
   try {
     await initializeDatabase();
-    await refreshAutomaticMatchStatuses({ publishChanges: false });
+    await refreshAutomaticMatchStatuses({ publishChanges: false, notifyFinished: false });
     setInterval(() => {
       refreshAutomaticMatchStatuses().catch(error => console.error(`No se pudieron actualizar los estados automáticos: ${error.message}`));
     }, 15 * 1000).unref();

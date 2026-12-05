@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Símbolo geométrico</title>
+  <desc id="desc">Marca cuadrada abstracta en rojo, amarillo y blanco, sin texto.</desc>
+  <rect width="512" height="512" rx="112" fill="#100E0B"/>
+  <rect x="2" y="2" width="508" height="508" rx="110" stroke="#48351E" stroke-width="4"/>
+  <path d="M155 258 256 157l101 101" stroke="#EF233C" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m177 323 79-79 79 79" stroke="#FFCC00" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m199 388 57-57 57 57" stroke="#FFFAF0" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+

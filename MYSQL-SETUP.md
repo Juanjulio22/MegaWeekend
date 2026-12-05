@@ -4,7 +4,7 @@
 
 Para una base nueva, conéctate en MySQL Workbench, abre `schema.mysql.sql` y ejecútalo. Crea la base `mega_weekend` con las tablas de usuarios, torneos, equipos, partidos, sets, grupos e historial de marcadores.
 
-Si ya tienes una base de una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`. La migración agrega los campos nuevos y conserva los registros actuales. No vuelvas a importar el esquema inicial sobre tu base existente.
+Si ya tienes una base de una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql` y `MIGRATION-CLASIFICACION-ETAPAS.sql`. Estas migraciones conservan los registros actuales. No vuelvas a importar el esquema inicial sobre tu base existente.
 
 ## 2. Usuario de la aplicación
 
@@ -32,6 +32,8 @@ $env:TOURNAMENT_ID = "1"
 $env:ORGANIZER_USER = "organizadorMega"
 $env:ORGANIZER_PASSWORD = "UNA_CLAVE_LARGA_DE_ORGANIZADOR"
 $env:REFEREE_INVITE_CODE = "CODIGO_PRIVADO_PARA_ARBITROS"
+$env:RESEND_API_KEY = "CLAVE_PRIVADA_DE_RESEND"
+$env:EMAIL_FROM = "TorneoEnVivo <avisos@tu-dominio-verificado.com>"
 npm.cmd start
 ```
 
@@ -39,5 +41,5 @@ Abre `http://localhost:3000` e ingresa al panel del organizador. Al crear el tor
 
 Para revisar el sistema en modo de pruebas local, detén el servidor y antes de iniciarlo configura `$env:TEST_MODE = "1"` y `$env:HOST = "127.0.0.1"`. El modo de prueba solo funciona con MySQL local.
 
-No compartas ni publiques las contraseñas de MySQL.
+Configura también `RESEND_API_KEY` y `EMAIL_FROM` en Render para que funcionen los códigos de seguridad y avisos de partidos. Verifica el remitente en Resend. No compartas ni publiques las contraseñas de MySQL, la contraseña del organizador ni la clave de correo.
 

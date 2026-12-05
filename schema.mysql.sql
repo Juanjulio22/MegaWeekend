@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS score_events (
   match_id VARCHAR(80) NOT NULL,
   referee_user_id BIGINT UNSIGNED NOT NULL,
   set_number TINYINT UNSIGNED NOT NULL,
-  event_type ENUM('add', 'subtract', 'undo') NOT NULL DEFAULT 'add',
+  event_type ENUM('add', 'subtract', 'undo', 'manual') NOT NULL DEFAULT 'add',
   scoring_side ENUM('A', 'B') NOT NULL,
   points_a_after SMALLINT UNSIGNED NOT NULL,
   points_b_after SMALLINT UNSIGNED NOT NULL,

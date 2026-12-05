@@ -35,6 +35,7 @@ const pool = mysql.createPool({
 });
 const sessions = new Map();
 const subscribers = new Set();
+const scoreRequestsInProgress = new Set();
 const failedAttempts = new Map();
 const organizerEmailChallenges = new Map();
 const organizerCodeRequests = new Map();
@@ -154,7 +155,7 @@ async function readTournamentData(connection = pool) {
   const [undoRows] = await connection.execute(
     `SELECT DISTINCT e.match_id
        FROM score_events e JOIN matches m ON m.id = e.match_id
-      WHERE m.tournament_id = ? AND e.event_type IN ('add', 'subtract')
+      WHERE m.tournament_id = ? AND e.event_type IN ('add', 'subtract', 'manual')
         AND NOT EXISTS (SELECT 1 FROM score_events u WHERE u.reversed_event_id = e.id)`,
     [TOURNAMENT_ID]
   );
@@ -867,10 +868,13 @@ function handleEvents(request, response) {
   request.on('close', () => { clearInterval(heartbeat); subscribers.delete(response); });
 }
 
-async function recordPoint(matchId, side, refereeUserId, action = 'add') {
-  if (!['add', 'subtract', 'undo'].includes(action)) return { status: 400, error: 'La acción de marcador no es válida.' };
-  if (action !== 'undo' && !Number.isInteger(side)) return { status: 400, error: 'El equipo seleccionado no es válido.' };
-  if (action !== 'undo' && side !== 0 && side !== 1) return { status: 400, error: 'El equipo seleccionado no es válido.' };
+async function recordPoint(matchId, side, refereeUserId, action = 'add', manualScore = null) {
+  if (!['add', 'subtract', 'undo', 'manual'].includes(action)) return { status: 400, error: 'La acción de marcador no es válida.' };
+  if (action !== 'undo' && action !== 'manual' && !Number.isInteger(side)) return { status: 400, error: 'El equipo seleccionado no es válido.' };
+  if (action !== 'undo' && action !== 'manual' && side !== 0 && side !== 1) return { status: 400, error: 'El equipo seleccionado no es válido.' };
+  if (action === 'manual' && (!manualScore || !Number.isInteger(manualScore.pointsA) || !Number.isInteger(manualScore.pointsB) || manualScore.pointsA < 0 || manualScore.pointsB < 0 || manualScore.pointsA > 999 || manualScore.pointsB > 999)) {
+    return { status: 400, error: 'Escribe puntos enteros entre 0 y 999 para ambos equipos.' };
+  }
   const connection = await pool.getConnection();
   let transactionOpen = false;
   let matchFinished = false;
@@ -891,7 +895,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add') {
       const [eventRows] = await connection.execute(
         `SELECT e.id, e.set_number, e.scoring_side
            FROM score_events e
-          WHERE e.match_id = ? AND e.event_type IN ('add', 'subtract')
+      WHERE e.match_id = ? AND e.event_type IN ('add', 'subtract', 'manual')
             AND NOT EXISTS (SELECT 1 FROM score_events u WHERE u.reversed_event_id = e.id)
           ORDER BY e.id DESC LIMIT 1 FOR UPDATE`,
         [matchId]
@@ -924,6 +928,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add') {
     } else {
       if (action === 'add' && match.status !== 'live') { await connection.rollback(); transactionOpen = false; return { status: 409, error: 'Solo se pueden sumar puntos en partidos en vivo.' }; }
       if (action === 'subtract' && match.status !== 'live') { await connection.rollback(); transactionOpen = false; return { status: 409, error: 'Solo se pueden quitar puntos de un partido en vivo.' }; }
+      if (action === 'manual' && match.status !== 'live') { await connection.rollback(); transactionOpen = false; return { status: 409, error: 'Solo se puede escribir el marcador de un partido en vivo.' }; }
     const [setRows] = await connection.execute(
       'SELECT set_number, points_a, points_b FROM match_sets WHERE match_id = ? ORDER BY set_number FOR UPDATE',
       [matchId]
@@ -938,6 +943,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add') {
     }
     const setNumber = Number(setRows.at(-1).set_number);
     const current = [Number(setRows.at(-1).points_a), Number(setRows.at(-1).points_b)];
+    let eventSide = side === 1 ? 'B' : 'A';
     if (action === 'subtract') {
       if (current[side] <= 0) { await connection.rollback(); transactionOpen = false; return { status: 409, error: 'Ese equipo no tiene puntos para quitar en el set actual.' }; }
       current[side]--;
@@ -945,6 +951,32 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add') {
         await connection.execute('UPDATE matches SET status = ?, status_override = TRUE WHERE id = ?', ['live', matchId]);
         await connection.execute('UPDATE match_sets SET is_current = FALSE WHERE match_id = ?', [matchId]);
         await connection.execute('UPDATE match_sets SET is_current = TRUE WHERE match_id = ? AND set_number = ?', [matchId, setNumber]);
+      }
+    } else if (action === 'manual') {
+      const previous = [...current];
+      current[0] = manualScore.pointsA;
+      current[1] = manualScore.pointsB;
+      if (current[0] > previous[0] && current[1] <= previous[1]) eventSide = 'A';
+      else if (current[1] > previous[1] && current[0] <= previous[0]) eventSide = 'B';
+      const target = Number(match[`pointsSet${setNumber}`] || (setNumber === 3 ? 15 : 25));
+      const setWonSide = current[0] >= target && current[0] - current[1] >= 2 ? 0
+        : current[1] >= target && current[1] - current[0] >= 2 ? 1 : -1;
+      if (setWonSide >= 0) {
+        const previousSetWins = setRows.slice(0, -1).reduce((wins, row) => {
+          const pointsA = Number(row.points_a), pointsB = Number(row.points_b);
+          return [wins[0] + (pointsA > pointsB ? 1 : 0), wins[1] + (pointsB > pointsA ? 1 : 0)];
+        }, [0, 0]);
+        previousSetWins[setWonSide]++;
+        await connection.execute('UPDATE match_sets SET is_current = FALSE WHERE match_id = ? AND set_number = ?', [matchId, setNumber]);
+        if (previousSetWins[setWonSide] >= Math.floor(Number(match.setsCount || 3) / 2) + 1) {
+          await connection.execute('UPDATE matches SET status = ?, status_override = TRUE WHERE id = ?', ['final', matchId]);
+          matchFinished = true;
+        } else if (setNumber < Number(match.setsCount || 3)) {
+          await connection.execute(
+            'INSERT INTO match_sets (match_id, set_number, points_a, points_b, is_current) VALUES (?, ?, 0, 0, TRUE)',
+            [matchId, setNumber + 1]
+          );
+        }
       }
     } else {
       current[side]++;
@@ -975,7 +1007,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add') {
     await connection.execute(
       `INSERT INTO score_events (match_id, referee_user_id, set_number, event_type, scoring_side, points_a_after, points_b_after)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [matchId, refereeUserId, setNumber, action, side === 0 ? 'A' : 'B', current[0], current[1]]
+      [matchId, refereeUserId, setNumber, action, eventSide, current[0], current[1]]
     );
     }
     await connection.commit();
@@ -1874,12 +1906,21 @@ async function handleAPI(request, response, url) {
   if (url.pathname === '/api/score' && request.method === 'POST') {
     if (!requireRole(request, ['referee'])) return sendJSON(response, 403, { error: 'Solo una sesión de árbitro puede cambiar el marcador.' });
     if (!data.setupComplete) return sendJSON(response, 409, { error: 'No hay un torneo activo para registrar puntos.' });
-    await refreshAutomaticMatchStatuses();
     const body = await readJSON(request);
     const session = requestSession(request);
-    const result = await recordPoint(String(body.matchId || ''), body.side, session.userId, body.action || 'add');
-    if (result.error) return sendJSON(response, result.status, { error: result.error });
-    return sendJSON(response, 200, result.data);
+    const matchId = String(body.matchId || '');
+    if (scoreRequestsInProgress.has(matchId)) {
+      return sendJSON(response, 409, { error: 'Ya se está guardando un cambio para este partido. Espera un momento y vuelve a intentar.' });
+    }
+    scoreRequestsInProgress.add(matchId);
+    try {
+      await refreshAutomaticMatchStatuses();
+      const result = await recordPoint(matchId, body.side, session.userId, body.action || 'add', { pointsA: body.pointsA, pointsB: body.pointsB });
+      if (result.error) return sendJSON(response, result.status, { error: result.error });
+      return sendJSON(response, 200, result.data);
+    } finally {
+      scoreRequestsInProgress.delete(matchId);
+    }
   }
   return sendJSON(response, 404, { error: 'Ruta no encontrada.' });
 }

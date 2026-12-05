@@ -30,6 +30,7 @@
   let adminGroupConfigurations = [];
   let adminReferees = [];
   let organizerAccountBusy = false;
+  let scoreUpdateBusy = false;
   let testMode = false;
   let configBusy = false;
   let tournamentSetupBusy = false;
@@ -486,8 +487,8 @@
     const a = teamName(match.teamA), b = teamName(match.teamB);
     const current = match.sets.at(-1) || [0, 0];
     const wins = setWins(match);
-    const canScore = match.status === 'live' && authRole === 'referee';
-    const canCorrect = match.status === 'live' && authRole === 'referee';
+    const canScore = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
+    const canCorrect = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
     const canUndo = canCorrect && match.undoAvailable;
     const winner = match.status === 'final' && wins[0] !== wins[1] ? (wins[0] > wins[1] ? 0 : 1) : -1;
     $('#ref-scoreboard').innerHTML = `<div class="ref-score-wrap">
@@ -506,7 +507,19 @@
         <button class="score-action score-subtract" data-score="1" data-score-action="subtract" ${canCorrect && current[1] > 0 ? '' : 'disabled'}><strong>Quitar a ${escapeHTML(b)}</strong><span>−</span></button>
       </div>
       <button class="score-undo" data-score-action="undo" ${canUndo ? '' : 'disabled'}>↶ Deshacer el último cambio</button>
-    ${match.status === 'final' ? '<p class="form-hint score-locked-note">Partido finalizado: el marcador quedó cerrado. Ya no se pueden sumar, quitar ni deshacer puntos.</p>' : !canScore ? `<p class="form-hint">${authRole !== 'referee' ? 'En pruebas, elige “Probar árbitro”. En producción, inicia sesión como árbitro.' : 'El partido aún no comienza. El marcador se habilitará cuando esté en vivo.'}</p>` : '<p class="form-hint">El árbitro puede sumar o corregir puntos mientras el partido esté en vivo.</p>'}`;
+      ${authRole === 'referee' ? `<details class="manual-score-entry">
+        <summary>Ingresar marcador escribiendo</summary>
+        <form id="manual-score-form" class="manual-score-form">
+          <p class="form-hint">Segunda opción rápida: escribe el marcador del set actual. Esto reemplaza los puntos de este set.</p>
+          <div class="manual-score-fields">
+            <label> ${escapeHTML(a)} <input name="pointsA" type="number" min="0" max="999" step="1" inputmode="numeric" value="${current[0]}" required ${canScore ? '' : 'disabled'} /></label>
+            <span>–</span>
+            <label> ${escapeHTML(b)} <input name="pointsB" type="number" min="0" max="999" step="1" inputmode="numeric" value="${current[1]}" required ${canScore ? '' : 'disabled'} /></label>
+          </div>
+          <button class="button manual-score-submit" type="submit" ${canScore ? '' : 'disabled'}>Guardar marcador del set</button>
+        </form>
+      </details>` : ''}
+    ${scoreUpdateBusy ? '<p class="form-hint" role="status">Guardando el marcador… espera a que se actualice antes de registrar otro punto.</p>' : match.status === 'final' ? '<p class="form-hint score-locked-note">Partido finalizado: el marcador quedó cerrado. Ya no se pueden sumar, quitar ni deshacer puntos.</p>' : !canScore ? `<p class="form-hint">${authRole !== 'referee' ? 'En pruebas, elige “Probar árbitro”. En producción, inicia sesión como árbitro.' : 'El partido aún no comienza. El marcador se habilitará cuando esté en vivo.'}</p>` : '<p class="form-hint">El árbitro puede sumar o corregir puntos mientras el partido esté en vivo.</p>'}`;
   }
 
   function renderAdminMatchRow(match) {
@@ -1074,9 +1087,12 @@
   }
 
   async function updateScore(side, action = 'add') {
-    if (!apiMode || authRole !== 'referee') return;
+    if (!apiMode || authRole !== 'referee' || scoreUpdateBusy) return;
+    const matchId = selectedMatchId;
+    scoreUpdateBusy = true;
+    $$('#ref-scoreboard [data-score-action], #manual-score-form button, #manual-score-form input').forEach(control => { control.disabled = true; });
     try {
-      const response = await fetch('/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ matchId: selectedMatchId, side, action }) });
+      const response = await fetch('/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ matchId, side, action }) });
       if (response.status === 401 || response.status === 403) { sessionExpired('referee'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo actualizar el marcador.'));
       data = await response.json();
@@ -1084,6 +1100,35 @@
       showToast(action === 'undo' ? 'Se deshizo el último cambio.' : action === 'subtract' ? 'Punto quitado.' : 'Punto agregado.');
     } catch (error) {
       showToast(error.message || 'No hay conexión con el servidor.');
+    } finally {
+      scoreUpdateBusy = false;
+      if (activeView === 'referee') renderReferee();
+    }
+  }
+  async function submitManualScore(form) {
+    if (!apiMode || authRole !== 'referee' || scoreUpdateBusy) return;
+    const values = new FormData(form);
+    const pointsA = Number(values.get('pointsA'));
+    const pointsB = Number(values.get('pointsB'));
+    if (!Number.isInteger(pointsA) || !Number.isInteger(pointsB) || pointsA < 0 || pointsB < 0 || pointsA > 999 || pointsB > 999) {
+      showToast('Escribe puntos enteros entre 0 y 999 para ambos equipos.');
+      return;
+    }
+    const matchId = selectedMatchId;
+    scoreUpdateBusy = true;
+    $$('#ref-scoreboard [data-score-action], #manual-score-form button, #manual-score-form input').forEach(control => { control.disabled = true; });
+    try {
+      const response = await fetch('/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ matchId, action: 'manual', pointsA, pointsB }) });
+      if (response.status === 401 || response.status === 403) { sessionExpired('referee'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo guardar el marcador escrito.'));
+      data = await response.json();
+      renderAll();
+      showToast('Marcador del set actualizado.');
+    } catch (error) {
+      showToast(error.message || 'No hay conexión con el servidor.');
+    } finally {
+      scoreUpdateBusy = false;
+      if (activeView === 'referee') renderReferee();
     }
   }
   async function submitAuth(form) {
@@ -1357,6 +1402,7 @@
 
   document.addEventListener('submit', async event => {
     if (event.target.id === 'auth-form') { event.preventDefault(); submitAuth(event.target); return; }
+    if (event.target.id === 'manual-score-form') { event.preventDefault(); submitManualScore(event.target); return; }
     if (event.target.id === 'tournament-setup-form') { event.preventDefault(); submitTournamentSetup(event.target); return; }
     if (event.target.id === 'organizer-account-form') { event.preventDefault(); requestOrganizerAccountChange(event.target); return; }
     if (event.target.id === 'organizer-account-code-form') { event.preventDefault(); confirmOrganizerAccountChange(event.target); return; }

@@ -1,95 +1,56 @@
-# Publicar TorneoEnVivo en internet
+# Publicar Mega v6 en Render
 
-Esta guía publica el servidor Node.js y la base MySQL en Railway. Así las familias y los árbitros podrán entrar desde otros dispositivos con una dirección HTTPS. La computadora no tendrá que quedarse encendida.
+Esta versión usa Render para ejecutar la página, Aiven para MySQL y Resend para correos de confirmación y avisos. Los servicios se configuran por separado; las contraseñas y claves privadas se guardan como variables de entorno de Render y nunca en el repositorio.
 
-## Antes de empezar
+## 1. Preparar la base Aiven
 
-- Necesitas una cuenta de Railway e internet.
-- Railway cobra según el plan y el uso. Su plan Hobby figura actualmente a USD 5 al mes e incluye USD 5 de uso; revisa el [precio vigente](https://docs.railway.com/pricing/plans) antes de activar un plan.
-- Crea una base MySQL nueva en Railway. La base MySQL que tienes instalada en tu computadora no se publica ni se copia sola. El esquema actualizado comienza sin equipos ni partidos.
-- Mantén una sola instancia del servidor: las sesiones de inicio y la actualización en vivo están guardadas en memoria.
+En MySQL Workbench, conéctate a la instancia Aiven y selecciona `mega_weekend`.
 
-## 1. Preparar el proyecto en Railway
+- Para una base nueva, ejecuta `schema.mysql.sql`.
+- Para una base existente, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql` y `MIGRATION-LLAVES.sql`.
 
-Abre en VS Code la carpeta que contiene `package.json` y `server.js`. En la terminal integrada ejecuta, una línea a la vez:
+Las migraciones conservan los torneos y sus resultados; no ejecutes `ACTUALIZAR-Y-LIMPIAR-TORNEO.sql` para publicar esta versión.
 
-```powershell
-npm.cmd install --global @railway/cli
-railway login
-railway init --name TorneoEnVivo
-railway add --database mysql
-railway add --service TorneoEnVivo-App
-```
+## 2. Configurar el proveedor de correo
 
-`railway login` abrirá el navegador para iniciar sesión. `railway init` crea el proyecto; los siguientes comandos agregan MySQL y el servicio de la aplicación. Si Railway pide un nombre para MySQL, puedes dejar `MySQL`.
+En Resend crea una clave API y verifica el dominio o remitente que usarás. Copia la clave solo a Render. `EMAIL_FROM` debe ser el remitente que Resend autoriza, por ejemplo `TorneoEnVivo <avisos@tu-dominio.com>`.
 
-## 2. Crear las tablas y el usuario de aplicación en MySQL
+## 3. Conectar Render con GitHub y Aiven
 
-En la terminal de VS Code ejecuta:
+En Render abre o crea el servicio Web Service conectado al repositorio que contiene la carpeta `Mega v6`. Configura:
 
-```powershell
-railway connect MySQL --tunnel-only
-```
+- **Root Directory:** `Mega v6` si el repositorio contiene la carpeta superior `MegaWeekend`; si conectas directamente esa carpeta, déjalo vacío.
+- **Build Command:** `npm install`
+- **Start Command:** `npm start`
+- **Runtime:** Node
 
-Si la base aparece con otro nombre, reemplaza `MySQL` por ese nombre. El comando imprime un host, un puerto local y credenciales para conectarse desde Workbench, y mantiene abierto un túnel seguro. Déjalo abierto mientras importas la base.
-
-En MySQL Workbench crea una conexión usando los datos que imprimió Railway. Abre y ejecuta `schema.mysql.sql`. Después ejecuta estas instrucciones en Workbench, sustituyendo el texto de ejemplo por una contraseña nueva, larga y exclusiva:
-
-```sql
-CREATE USER 'megaweekend_app'@'%' IDENTIFIED BY 'PON_AQUI_UNA_CLAVE_NUEVA';
-GRANT SELECT, INSERT, UPDATE, DELETE ON mega_weekend.* TO 'megaweekend_app'@'%';
-```
-
-No uses la contraseña de `root` para la aplicación. Cierra el túnel con `Ctrl+C` cuando termines.
-
-## 3. Configurar las variables privadas
-
-En Railway abre el servicio `TorneoEnVivo-App` → **Variables** y agrega:
+En **Environment** agrega las variables privadas:
 
 | Variable | Valor |
 | --- | --- |
 | `NODE_ENV` | `production` |
-| `HOST` | `0.0.0.0` |
-| `MYSQL_HOST` | `${{MySQL.MYSQLHOST}}` |
-| `MYSQL_PORT` | `${{MySQL.MYSQLPORT}}` |
+| `MYSQL_HOST` | Host de Aiven, sin `https://` |
+| `MYSQL_PORT` | Puerto de Aiven |
 | `MYSQL_DATABASE` | `mega_weekend` |
-| `MYSQL_USER` | `megaweekend_app` |
-| `MYSQL_PASSWORD` | La contraseña nueva que diste al usuario `megaweekend_app` |
+| `MYSQL_USER` | Usuario de MySQL de Aiven o de la aplicación |
+| `MYSQL_PASSWORD` | Contraseña de ese usuario MySQL |
 | `TOURNAMENT_ID` | `1` |
-| `ORGANIZER_USER` | `organizadorMega` |
-| `ORGANIZER_PASSWORD` | Una contraseña larga y exclusiva para el organizador |
-| `REFEREE_INVITE_CODE` | Un código privado de 8 caracteres o más |
+| `ORGANIZER_USER` | Usuario inicial, solo para la primera creación de cuenta |
+| `ORGANIZER_PASSWORD` | Contraseña inicial, solo para la primera creación de cuenta |
+| `REFEREE_INVITE_CODE` | Código privado de invitación para árbitros |
+| `RESEND_API_KEY` | Clave privada de Resend |
+| `EMAIL_FROM` | Remitente verificado en Resend |
 
-Si MySQL tiene otro nombre de servicio, cambia `MySQL` en `${{MySQL.MYSQLHOST}}` y `${{MySQL.MYSQLPORT}}` por el nombre exacto que muestra Railway. La sintaxis `${{servicio.variable}}` comparte valores entre servicios sin copiar las credenciales de MySQL a mano.
+Render proporciona el puerto web automáticamente. No agregues `PORT` manualmente. No pegues contraseñas ni claves API en los archivos o en GitHub.
 
-No agregues `PORT`: Railway lo proporciona. No pongas contraseñas en `server.js`, `package.json`, GitHub ni en capturas compartidas. En esta base nueva, el primer inicio crea la cuenta `organizadorMega` con `ORGANIZER_PASSWORD`; esas variables no restablecen la clave si la cuenta ya existe.
+## 4. Desplegar y actualizar
 
-## 4. Desplegar y obtener el enlace público
+Guarda los cambios en GitHub y Render iniciará un despliegue si está habilitado el despliegue automático. También puedes abrir el servicio y usar **Manual Deploy**. La página queda disponible en el dominio `onrender.com` que muestra Render.
 
-Desde la misma carpeta del proyecto ejecuta:
+## Notas
 
-```powershell
-railway up --service TorneoEnVivo-App
-```
-
-Cuando el despliegue termine, en Railway abre `TorneoEnVivo-App` → **Settings** → **Networking** → **Generate Domain**. Railway mostrará la dirección pública HTTPS; compártela con familias y árbitros. La base de datos debe permanecer privada.
-
-## Datos que estaban en tu computadora
-
-Las cuentas de árbitros, la cuenta del organizador y los cambios de marcador guardados en tu MySQL local no se trasladan automáticamente. Si quieres conservarlos, hay que exportarlos e importarlos en la base nueva antes de usar el enlace público.
-
-Si ya tienes TorneoEnVivo funcionando con una base MySQL y vas a subir esta versión de TorneoEnVivo, haz primero una copia de seguridad y ejecuta la versión incluida de `MIGRATION-REQUERIMIENTOS.sql`. Conserva equipos, partidos, marcadores e historial; se puede volver a ejecutar si solo tienes una versión anterior de la migración. No uses `ACTUALIZAR-Y-LIMPIAR-TORNEO.sql` para esta actualización: ese archivo elimina registros del torneo 1.
-
-Si mantienes una base antigua ya creada, haz una copia de seguridad y ejecuta la versión incluida de `MIGRATION-REQUERIMIENTOS.sql` desde Workbench. Esta migración conserva equipos, partidos, marcadores, cuentas e historial. No ejecutes `ACTUALIZAR-Y-LIMPIAR-TORNEO.sql`: borra datos del torneo.
-
-No configures `TEST_MODE=1` en Render. Los botones que omiten el formulario de acceso solo funcionan en una computadora local conectada a una base MySQL local; en producción permanecen el inicio de sesión y el registro normales.
-
-## Enlaces oficiales
-
-- [MySQL en Railway: variables de conexión](https://docs.railway.com/databases/mysql)
-- [Comandos de Railway CLI](https://docs.railway.com/cli/init), [agregar servicios](https://docs.railway.com/cli/add) y [desplegar código](https://docs.railway.com/cli/up)
-- [Conectar Workbench por un túnel](https://docs.railway.com/cli/connect)
-- [Crear un dominio público](https://docs.railway.com/networking/domains/working-with-domains)
-
-
+- Los códigos de confirmación duran 10 minutos y tienen cinco intentos. Si el organizador cambia el correo, se verifica primero el correo actual y después la nueva dirección.
+- Cuando un partido cambia a finalizado, se manda un mensaje al correo registrado del organizador si el servicio de correo está configurado.
+- En el plan gratuito de Render el servicio puede suspenderse por inactividad y la primera visita posterior puede tardar.
+- No uses `TEST_MODE=1` en Render.
 

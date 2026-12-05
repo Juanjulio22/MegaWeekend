@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
   UNIQUE KEY uq_users_email (email),
   KEY ix_users_role_active (role, is_active),
   CONSTRAINT chk_users_role_identifier CHECK (
-    (role = 'organizer' AND username IS NOT NULL AND email IS NULL)
+    (role = 'organizer' AND username IS NOT NULL)
     OR (role = 'referee' AND email IS NOT NULL AND username IS NULL)
   )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tournaments (
   selected_branches JSON NULL,
   age_categories JSON NULL,
   tournament_days JSON NULL,
+  bracket_settings JSON NULL,
   sets_count TINYINT UNSIGNED NOT NULL DEFAULT 3,
   points_set_1 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
   points_set_2 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
@@ -83,6 +84,7 @@ CREATE TABLE IF NOT EXISTS matches (
   scheduled_date DATE NULL,
   scheduled_time TIME NOT NULL,
   status ENUM('scheduled', 'live', 'final') NOT NULL DEFAULT 'scheduled',
+  finished_notified_at TIMESTAMP NULL DEFAULT NULL,
   status_override BOOLEAN NOT NULL DEFAULT FALSE,
   round VARCHAR(32) NOT NULL DEFAULT 'group',
   duration_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 120,
@@ -160,6 +162,17 @@ CREATE TABLE IF NOT EXISTS tournament_group_assignments (
   CONSTRAINT fk_group_assignments_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments (id)
     ON UPDATE CASCADE ON DELETE CASCADE,
   CONSTRAINT fk_group_assignments_team FOREIGN KEY (team_id) REFERENCES teams (id)
+    ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Llaves por categoría. El JSON conserva cruces, ganadores y enlaces entre rondas.
+CREATE TABLE IF NOT EXISTS tournament_brackets (
+  tournament_id BIGINT UNSIGNED NOT NULL,
+  category VARCHAR(32) NOT NULL,
+  bracket_json JSON NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (tournament_id, category),
+  CONSTRAINT fk_brackets_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments (id)
     ON UPDATE CASCADE ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

@@ -13,6 +13,7 @@
   <body>
     <header class="topbar">
       <a class="brand" href="#inicio" aria-label="TorneoEnVivo, inicio" data-view="public">
+        <img class="brand-logo" src="logo-torneoenvivo.svg" alt="" />
         <span class="brand-name">TorneoEnVivo</span>
       </a>
       <nav class="main-nav" aria-label="Navegación principal">
@@ -31,7 +32,6 @@
       <section id="view-public" class="app-view">
         <div class="hero-row">
           <div class="hero-copy">
-            <p class="eyebrow"><span class="eyebrow-line"></span> FIN DE SEMANA DE COMPETENCIA</p>
             <h1>El torneo se vive<br /><em>punto a punto.</em></h1>
             <p class="hero-description">Marcadores en vivo, partidos y tablas de equipos en un solo lugar.</p>
             <div class="hero-actions">
@@ -76,6 +76,10 @@
           <div class="section-heading groups-public-heading"><div><p class="eyebrow">DISTRIBUCIÓN OFICIAL</p><h2>Grupos publicados</h2></div></div>
           <div id="public-group-list" class="public-group-grid"></div>
         </section>
+        <section id="public-brackets" class="public-brackets" hidden>
+          <div class="section-heading groups-public-heading"><div><p class="eyebrow">RUMBO A LA FINAL</p><h2>Llaves de eliminación</h2></div></div>
+          <div id="public-bracket-list" class="public-bracket-list"></div>
+        </section>
         <div class="content-layout">
           <div>
             <div id="match-grid" class="match-grid"></div>
@@ -113,7 +117,7 @@
         <section id="tournament-setup-panel" class="panel tournament-setup-panel" hidden>
           <div class="panel-heading"><div><p class="eyebrow">PRIMER PASO</p><h2>Crear un torneo</h2><p class="sidebar-intro">Configura los datos generales. Después podrás agregar equipos, programar partidos y organizar grupos.</p></div></div>
           <form id="tournament-setup-form" class="tournament-setup-form">
-            <label>Nombre del torneo<input name="name" maxlength="100" required placeholder="Ej. Copa de Vóley 2026" /></label>
+            <label>Nombre del torneo<input name="name" maxlength="100" required autocomplete="off" /></label>
             <fieldset class="setup-choice-group"><legend>Ramas que tendrá el torneo</legend><div class="setup-choice-grid">
               <label><input type="checkbox" name="branches" value="masculino" /> Masculino</label><label><input type="checkbox" name="branches" value="femenino" /> Femenino</label><label><input type="checkbox" name="branches" value="mixto" /> Mixto</label>
             </div></fieldset>
@@ -124,6 +128,16 @@
             <div class="setup-format-row"><label>Formato de partidos<select name="setsCount"><option value="1">1 set</option><option value="3" selected>Al mejor de 3 sets</option><option value="5">Al mejor de 5 sets</option></select></label></div>
             <div id="setup-set-targets" class="set-config-fields setup-set-targets"></div>
             <p class="form-hint">El formato de marcador admite 1, 3 o 5 sets para conservar las reglas actuales de desempate.</p>
+            <fieldset class="setup-choice-group ranking-settings">
+              <legend>Reglas iniciales para ordenar los clasificados</legend>
+              <p class="form-hint">El orden se usa para calcular posiciones y preparar las llaves. Rendimiento = puntos de clasificación por partido; coeficiente de sets = sets ganados ÷ perdidos; coeficiente de puntos = puntos anotados ÷ recibidos.</p>
+              <div class="ranking-settings-grid">
+                <label>Prioridad 1<select name="rankingPriority1"><option value="performance" selected>Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
+                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Rendimiento</option><option value="sets" selected>Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
+                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points" selected>Coeficiente de puntos</option></select></label>
+                <label>Clasifican por grupo<input name="qualifiersPerGroup" type="number" min="1" max="8" value="2" required /></label>
+              </div>
+            </fieldset>
             <p id="tournament-setup-error" class="auth-error" role="alert" hidden></p>
             <button class="button button-primary form-submit" type="submit">Crear torneo</button>
           </form>
@@ -133,18 +147,20 @@
           <button class="admin-tab selected" data-admin-tab="schedule">Partidos <span id="admin-match-count">0</span></button>
           <button class="admin-tab" data-admin-tab="teams">Equipos <span id="admin-team-count">0</span></button>
           <button class="admin-tab" data-admin-tab="groups">Jornada y grupos</button>
+          <button class="admin-tab" data-admin-tab="brackets">Llaves</button>
           <button class="admin-tab" data-admin-tab="referees">Cuentas de árbitros</button>
+          <button class="admin-tab" data-admin-tab="account">Cuenta del organizador</button>
         </div>
         <section id="admin-schedule" class="admin-view">
           <div class="admin-columns">
-            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">JORNADA</p><h2>Partidos programados</h2></div><span class="quiet-tag">EDITABLE</span></div><div id="admin-match-list" class="admin-match-list"></div></div>
+            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">JORNADA</p><h2>Partidos programados</h2></div><label class="schedule-category-filter">Categoría<select id="admin-schedule-category"><option value="all">Todas</option></select></label></div><div id="admin-match-list" class="admin-match-list"></div></div>
             <form id="add-match-form" class="panel add-form">
               <p class="eyebrow">NUEVO ENCUENTRO</p><h2>Agregar partido</h2>
               <label>Categoría<select name="category" required></select></label>
               <label>Equipo local<select name="teamA" required></select></label>
               <label>Equipo visitante<select name="teamB" required></select></label>
-              <label>Etapa<select name="round" required><option value="group">Fase de grupos</option><option value="round_of_16">Octavos de final</option><option value="quarterfinal">Cuartos de final</option><option value="semifinal">Semifinal</option><option value="third_place">Tercer puesto</option><option value="final">Final</option></select></label>
-              <label>Cancha<input name="court" required maxlength="45" placeholder="Ej. Cancha Central" /></label>
+              <label>Etapa<select name="round" required><option value="group">Fase de grupos</option><option value="play_in">Ronda preliminar</option><option value="round_of_32">Dieciseisavos de final</option><option value="round_of_16">Octavos de final</option><option value="quarterfinal">Cuartos de final</option><option value="semifinal">Semifinal</option><option value="third_place">Tercer puesto</option><option value="final">Final</option></select></label>
+              <label>Cancha<input name="court" required maxlength="45" autocomplete="off" /></label>
               <label>Fecha<select name="date" required></select></label>
               <label>Hora<input name="time" type="time" required value="14:00" /></label>
               <label>Duración estimada (minutos)<input name="durationMinutes" type="number" min="15" max="600" value="120" required /></label>
@@ -159,7 +175,7 @@
           <div class="admin-columns teams-columns">
             <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">PARTICIPANTES</p><h2>Equipos del torneo</h2></div><span class="quiet-tag">EDITABLE</span></div><div id="admin-team-list" class="admin-team-list"></div></div>
             <form id="add-team-form" class="panel add-form">
-              <p class="eyebrow">NUEVO EQUIPO</p><h2>Sumar un equipo</h2><label>Nombre del equipo<input name="name" required maxlength="40" placeholder="Ej. Las Panteras" /></label><label>Categoría<select name="category" required></select></label><label>Imagen del equipo (opcional)<input name="image" type="file" accept="image/png,image/jpeg,image/webp" /></label><p class="form-hint">La imagen se optimiza y queda guardada en la base de datos.</p><button class="button button-primary form-submit" type="submit">+ Agregar equipo</button>
+              <p class="eyebrow">NUEVO EQUIPO</p><h2>Sumar un equipo</h2><label>Nombre del equipo<input name="name" required maxlength="40" autocomplete="off" /></label><label>Categoría<select name="category" required></select></label><label>Imagen del equipo (opcional)<input name="image" type="file" accept="image/png,image/jpeg,image/webp" /></label><p class="form-hint">La imagen se optimiza y queda guardada en la base de datos.</p><button class="button button-primary form-submit" type="submit">+ Agregar equipo</button>
             </form>
           </div>
         </section>
@@ -169,7 +185,7 @@
               <div class="panel-heading"><div><p class="eyebrow">GRUPOS POR CATEGORÍA</p><h2>Configurar jornada y grupos</h2><p class="sidebar-intro">Elige la jornada, los equipos participantes y la cantidad de grupos. El formato de juego se define al crear el torneo.</p></div><span id="groups-publication-state" class="quiet-tag">SIN PUBLICAR</span></div>
               <form id="group-config-form" class="group-config-form">
                 <div class="group-config-grid">
-                  <label>Jornada o descripción<input name="sessionName" maxlength="140" required placeholder="Ej. Cuadrangular del domingo" /></label>
+                  <label>Jornada o descripción<input name="sessionName" maxlength="140" required autocomplete="off" /></label>
                   <label>Fecha de la jornada<select name="sessionDate" required></select></label>
                   <label>Categoría por edad<select name="ageCategory" required></select></label>
                   <label>Rama<select name="branch" required></select></label>
@@ -188,8 +204,56 @@
             </section>
           </div>
         </section>
+        <section id="admin-brackets" class="admin-view" hidden>
+          <div class="brackets-workspace">
+            <form id="bracket-create-form" class="panel add-form bracket-create-form">
+              <p class="eyebrow">CLASIFICACIÓN AUTOMÁTICA</p><h2>Crear llaves</h2>
+              <p class="sidebar-intro">Se toman las posiciones publicadas de los grupos. Las llaves se generan cuando todos sus partidos estén finalizados.</p>
+              <label>Categoría<select name="category" id="bracket-category" required></select></label>
+              <label>Clasifican por grupo<input name="qualifiersPerGroup" type="number" min="1" max="8" value="2" required /></label>
+              <div class="ranking-settings-grid bracket-ranking-settings">
+                <label>Prioridad 1<select name="rankingPriority1"><option value="performance">Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
+                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
+                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
+              </div>
+              <label>Fecha<select name="date" id="bracket-date" required></select></label>
+              <label>Hora del primer partido<input name="time" type="time" value="09:00" required /></label>
+              <label>Cancha<input name="court" maxlength="45" value="Por definir" required autocomplete="off" /></label>
+              <label>Duración estimada (minutos)<input name="durationMinutes" type="number" min="15" max="600" value="120" required /></label>
+              <p class="form-hint">Puedes ajustar el orden para esta categoría. El sistema compara rendimiento, sets y puntos usando el orden seleccionado. Los dos mejores primeros lugares reciben pase directo cuando el cuadro es de seis equipos.</p>
+              <button class="button button-primary form-submit" type="submit">Crear o reemplazar llaves</button>
+            </form>
+            <section class="panel bracket-admin-panel">
+              <div class="panel-heading"><div><p class="eyebrow">CUADRO ELIMINATORIO</p><h2>Partidos y ganadores</h2><p class="sidebar-intro">Los resultados de árbitros avanzan automáticamente. Puedes corregir cruces antes del inicio o el ganador al finalizar.</p></div></div>
+              <div id="admin-bracket-list" class="admin-bracket-list"></div>
+            </section>
+          </div>
+        </section>
         <section id="admin-referees" class="admin-view" hidden>
           <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">CUENTAS Y ACCESOS</p><h2>Perfiles de árbitros</h2><p class="sidebar-intro">Desactivar conserva el historial de puntos registrado por cada árbitro.</p></div><button id="refresh-referees" class="button button-ghost" type="button">Actualizar lista</button></div><div id="admin-referee-list" class="admin-referee-list"></div></div>
+        </section>
+        <section id="admin-account" class="admin-view" hidden>
+          <div class="account-settings-grid">
+            <form id="organizer-account-form" class="panel add-form" autocomplete="off">
+              <p class="eyebrow">SEGURIDAD</p><h2>Actualizar cuenta</h2>
+              <p class="sidebar-intro">Confirma cada cambio con un código de seis dígitos enviado al correo vinculado a la cuenta.</p>
+              <p id="organizer-email-status" class="form-hint" role="status"></p>
+              <label>Usuario<input name="username" minlength="3" maxlength="64" required autocomplete="off" /></label>
+              <label>Correo del organizador<input name="email" type="email" maxlength="120" required autocomplete="off" /></label>
+              <label>Contraseña actual<input name="currentPassword" type="password" minlength="8" maxlength="128" required autocomplete="current-password" /></label>
+              <label>Nueva contraseña (opcional)<input name="newPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" /></label>
+              <label>Repite la nueva contraseña<input name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" /></label>
+              <p id="organizer-account-error" class="auth-error" role="alert" hidden></p>
+              <button class="button button-primary form-submit" type="submit">Enviar código de confirmación</button>
+            </form>
+            <form id="organizer-account-code-form" class="panel add-form" autocomplete="off" hidden>
+              <p class="eyebrow">CONFIRMACIÓN POR CORREO</p><h2>Verificar el cambio</h2>
+              <p id="organizer-account-code-message" class="sidebar-intro">Escribe el código que enviamos al correo registrado.</p>
+              <label>Código de seis dígitos<input name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required autocomplete="one-time-code" /></label>
+              <p id="organizer-account-code-error" class="auth-error" role="alert" hidden></p>
+              <button class="button button-primary form-submit" type="submit">Confirmar</button>
+            </form>
+          </div>
         </section>
         <div class="workspace-note"><span>ⓘ</span> Los cambios se guardan en el servidor y se reflejan al instante en los marcadores públicos.</div>
         <div class="tournament-reset-row"><p>Al eliminar el torneo se borran sus equipos, partidos, marcadores, grupos y perfiles de árbitro.</p><button id="delete-tournament" class="button button-danger" type="button">Eliminar torneo</button></div>
@@ -226,8 +290,8 @@
           <button type="button" role="tab" data-auth-mode="register">Crear cuenta</button>
         </div>
         <input type="hidden" name="role" id="auth-role-input" />
-        <label class="auth-field" data-auth-only="register">Nombre completo<input id="auth-name" name="name" type="text" autocomplete="name" maxlength="60" /></label>
-        <label class="auth-field"><span id="auth-identifier-label">Correo electrónico</span><input id="auth-identifier" name="identifier" type="email" autocomplete="email" maxlength="120" required /></label>
+        <label class="auth-field" data-auth-only="register">Nombre completo<input id="auth-name" name="name" type="text" autocomplete="off" maxlength="60" /></label>
+        <label class="auth-field"><span id="auth-identifier-label">Correo electrónico</span><input id="auth-identifier" name="identifier" type="email" autocomplete="off" maxlength="120" required /></label>
         <label class="auth-field"><span>Clave de acceso</span><input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required /></label>
         <label class="auth-field" data-auth-only="register">Código de invitación<input id="auth-invite" name="inviteCode" type="text" autocomplete="off" maxlength="80" /></label>
         <p id="auth-notice" class="auth-notice" hidden></p>

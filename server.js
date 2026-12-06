@@ -973,6 +973,16 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
     }
     const setNumber = Number(setRows.at(-1).set_number);
     const current = [Number(setRows.at(-1).points_a), Number(setRows.at(-1).points_b)];
+    if (action === 'manual') {
+      const target = Number(match[`pointsSet${setNumber}`] || (setNumber === 3 ? 15 : 25));
+      const high = Math.max(manualScore.pointsA, manualScore.pointsB);
+      const low = Math.min(manualScore.pointsA, manualScore.pointsB);
+      const difference = high - low;
+      if (high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
+        await connection.rollback(); transactionOpen = false;
+        return { status: 409, error: `Ese marcador no es válido: con objetivo de ${target}, el set habría terminado antes. Al superar el objetivo, solo continúa desde un desempate y se gana por 2.` };
+      }
+    }
     let eventSide = side === 1 ? 'B' : 'A';
     if (action === 'subtract') {
       if (current[side] <= 0) { await connection.rollback(); transactionOpen = false; return { status: 409, error: 'Ese equipo no tiene puntos para quitar en el set actual.' }; }

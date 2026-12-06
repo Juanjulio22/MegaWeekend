@@ -486,6 +486,8 @@
     }
     const a = teamName(match.teamA), b = teamName(match.teamB);
     const current = match.sets.at(-1) || [0, 0];
+    const currentSetNumber = Math.max(1, match.sets.length);
+    const currentSetTarget = Number((match.pointsPerSet || [25, 25, 15, 25, 25])[currentSetNumber - 1] || (currentSetNumber === 3 ? 15 : 25));
     const wins = setWins(match);
     const canScore = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
     const canCorrect = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
@@ -510,7 +512,7 @@
       ${authRole === 'referee' ? `<details class="manual-score-entry">
         <summary>Ingresar marcador escribiendo</summary>
         <form id="manual-score-form" class="manual-score-form">
-          <p class="form-hint">Segunda opción rápida: escribe el marcador del set actual. Esto reemplaza los puntos de este set.</p>
+          <p class="form-hint">Segunda opción rápida: escribe el marcador del set actual. Esto reemplaza los puntos de este set. Objetivo: ${currentSetTarget}; si se supera, el set debe llegar a un desempate y terminar con 2 puntos de ventaja.</p>
           <div class="manual-score-fields">
             <label> ${escapeHTML(a)} <input name="pointsA" type="number" min="0" max="999" step="1" inputmode="numeric" value="${current[0]}" required ${canScore ? '' : 'disabled'} /></label>
             <span>–</span>
@@ -1112,6 +1114,15 @@
     const pointsB = Number(values.get('pointsB'));
     if (!Number.isInteger(pointsA) || !Number.isInteger(pointsB) || pointsA < 0 || pointsB < 0 || pointsA > 999 || pointsB > 999) {
       showToast('Escribe puntos enteros entre 0 y 999 para ambos equipos.');
+      return;
+    }
+    const match = data.matches.find(item => String(item.id) === String(selectedMatchId));
+    if (!match || match.status !== 'live') { showToast('Solo puedes editar el marcador de un partido en vivo.'); return; }
+    const setNumber = Math.max(1, match.sets.length);
+    const target = Number((match.pointsPerSet || [25, 25, 15, 25, 25])[setNumber - 1] || (setNumber === 3 ? 15 : 25));
+    const high = Math.max(pointsA, pointsB), low = Math.min(pointsA, pointsB), difference = high - low;
+    if (high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
+      showToast(`Ese marcador no es válido: con objetivo de ${target}, el set habría terminado antes. Al superar el objetivo, solo continúa desde un desempate y se gana por 2.`);
       return;
     }
     const matchId = selectedMatchId;

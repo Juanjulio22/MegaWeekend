@@ -28,7 +28,8 @@ const pool = mysql.createPool({
   password: process.env.MYSQL_PASSWORD,
   database: process.env.MYSQL_DATABASE || 'mega_weekend',
   waitForConnections: true,
-  connectionLimit: Number(process.env.MYSQL_CONNECTION_LIMIT || 10),
+  // Suficiente para 15 árbitros simultáneos; puede ajustarse al límite real de MySQL.
+  connectionLimit: Number(process.env.MYSQL_CONNECTION_LIMIT || 15),
   queueLimit: 0,
   charset: 'utf8mb4',
   dateStrings: true
@@ -518,6 +519,35 @@ async function refreshAutomaticMatchStatuses({ publishChanges = true, notifyFini
   data = await readTournamentData();
   if (publishChanges) publish();
   for (const matchId of newlyFinishedIds) setImmediate(() => notifyOrganizerMatchFinished(matchId).catch(error => console.error(`No se pudo preparar el aviso del partido ${matchId}: ${error.message}`)));
+  return true;
+}
+
+async function refreshAutomaticMatchStatus(matchId) {
+  if (!data.setupComplete) return false;
+  const nowInBogota = bogotaLocalMinute();
+  const scheduledState = `CASE
+    WHEN CONCAT(DATE_FORMAT(scheduled_date, '%Y-%m-%d'), ' ', TIME_FORMAT(scheduled_time, '%H:%i')) > ? THEN 'scheduled'
+    WHEN DATE_ADD(TIMESTAMP(scheduled_date, scheduled_time), INTERVAL duration_minutes MINUTE) > ? THEN 'live'
+    ELSE 'final' END`;
+  const [finishedRows] = await pool.execute(
+    `SELECT id FROM matches WHERE id = ? AND tournament_id = ? AND scheduled_date IS NOT NULL
+       AND status <> 'final' AND status_override = FALSE AND (${scheduledState}) = 'final'`,
+    [matchId, TOURNAMENT_ID, nowInBogota, nowInBogota]
+  );
+  const [result] = await pool.execute(
+    `UPDATE matches SET status = ${scheduledState}
+      WHERE id = ? AND tournament_id = ? AND scheduled_date IS NOT NULL
+        AND status_override = FALSE AND status <> ${scheduledState}`,
+    [nowInBogota, nowInBogota, matchId, TOURNAMENT_ID, nowInBogota, nowInBogota]
+  );
+  if (!result.affectedRows) return false;
+  for (const row of finishedRows) {
+    try { await advanceBracketMatch(row.id); }
+    catch (error) { console.error(`No se pudo avanzar el ganador de la llave ${row.id}: ${error.message}`); }
+  }
+  data = await readTournamentData();
+  publish();
+  for (const row of finishedRows) setImmediate(() => notifyOrganizerMatchFinished(row.id).catch(error => console.error(`No se pudo preparar el aviso del partido ${row.id}: ${error.message}`)));
   return true;
 }
 
@@ -1914,7 +1944,7 @@ async function handleAPI(request, response, url) {
     }
     scoreRequestsInProgress.add(matchId);
     try {
-      await refreshAutomaticMatchStatuses();
+      await refreshAutomaticMatchStatus(matchId);
       const result = await recordPoint(matchId, body.side, session.userId, body.action || 'add', { pointsA: body.pointsA, pointsB: body.pointsB });
       if (result.error) return sendJSON(response, result.status, { error: result.error });
       return sendJSON(response, 200, result.data);

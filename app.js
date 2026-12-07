@@ -36,6 +36,9 @@
   let tournamentSetupBusy = false;
   let tournamentDays = [];
   let selectedMatchId = '';
+  let refereeAgeFilter = '';
+  let refereeBranchFilter = '';
+  let refereeMatchQuery = '';
   let apiMode = false;
   let authRole = null;
   let authName = '';
@@ -481,17 +484,30 @@
 
   function renderReferee() {
     if (!data.setupComplete) {
-      $('#ref-match-select').innerHTML = '';
+      refereeAgeFilter = '';
+      refereeBranchFilter = '';
+      refereeMatchQuery = '';
+      $('#ref-age-select').innerHTML = '';
+      $('#ref-branch-select').innerHTML = '';
+      $('#ref-match-search').value = '';
+      $('#ref-match-list').innerHTML = '<p class="ref-match-empty">Aún no hay partidos disponibles.</p>';
+      $('#ref-match-count').textContent = '0 partidos';
       $('#ref-scoreboard').innerHTML = '<div class="empty-state"><h3>Aún no hay un torneo</h3><p>La mesa de árbitros estará disponible cuando el organizador lo cree.</p></div>';
       return;
     }
     const matches = [...data.matches].sort(matchOrder);
     if (!matches.some(match => match.id === selectedMatchId)) selectedMatchId = matches.find(match => match.status === 'live')?.id || matches[0]?.id || '';
-    const select = $('#ref-match-select');
-    select.innerHTML = matches.map(match => `<option value="${escapeHTML(match.id)}" ${match.id === selectedMatchId ? 'selected' : ''}>${categoryLabel(match.category)} · ${roundLabel(match.round)} · ${escapeHTML(teamName(match.teamA))} vs ${escapeHTML(teamName(match.teamB))} · ${escapeHTML(match.court)}</option>`).join('');
+    const selected = matches.find(match => match.id === selectedMatchId);
+    if (!refereeAgeFilter && selected) refereeAgeFilter = categoryDivision(selected.category) || 'legacy';
+    if (!refereeBranchFilter && selected) refereeBranchFilter = categoryBranch(selected.category);
+    const filteredMatches = refereeFilteredMatches(matches);
+    if (!filteredMatches.some(match => match.id === selectedMatchId)) selectedMatchId = preferredRefereeMatch(filteredMatches)?.id || '';
+    renderRefereePicker(matches);
     const match = matches.find(item => item.id === selectedMatchId);
     if (!match) {
-      $('#ref-scoreboard').innerHTML = '<div class="empty-state"><h3>Sin partidos todavía</h3><p>La organización puede agregar encuentros desde su panel.</p></div>';
+      $('#ref-scoreboard').innerHTML = matches.length
+        ? '<div class="empty-state"><h3>No hay partidos en esta selección</h3><p>Cambia la categoría o la rama, o prueba otra búsqueda.</p></div>'
+        : '<div class="empty-state"><h3>Sin partidos todavía</h3><p>La organización puede agregar encuentros desde su panel.</p></div>';
       return;
     }
     const a = teamName(match.teamA), b = teamName(match.teamB);
@@ -532,6 +548,46 @@
         </form>
       </details>` : ''}
     ${scoreUpdateBusy ? '<p class="form-hint" role="status">Guardando el marcador… espera a que se actualice antes de registrar otro punto.</p>' : match.status === 'final' ? '<p class="form-hint score-locked-note">Partido finalizado: el marcador quedó cerrado. Ya no se pueden sumar, quitar ni deshacer puntos.</p>' : !canScore ? `<p class="form-hint">${authRole !== 'referee' ? 'En pruebas, elige “Probar árbitro”. En producción, inicia sesión como árbitro.' : 'El partido aún no comienza. El marcador se habilitará cuando esté en vivo.'}</p>` : '<p class="form-hint">El árbitro puede sumar o corregir puntos mientras el partido esté en vivo.</p>'}`;
+  }
+
+  function refereeFilteredMatches(matches = [...data.matches].sort(matchOrder)) {
+    const query = refereeMatchQuery.trim().toLocaleLowerCase('es');
+    return matches.filter(match => (refereeAgeFilter === 'all' || (refereeAgeFilter === 'legacy' ? !categoryDivision(match.category) : categoryDivision(match.category) === refereeAgeFilter))
+      && (refereeBranchFilter === 'all' || categoryBranch(match.category) === refereeBranchFilter)
+      && (!query || [teamName(match.teamA), teamName(match.teamB), match.court, roundLabel(match.round), categoryLabel(match.category), match.date, match.time]
+        .some(value => String(value || '').toLocaleLowerCase('es').includes(query))));
+  }
+
+  function preferredRefereeMatch(matches) {
+    return matches.find(match => match.status === 'live') || matches[0];
+  }
+
+  function renderRefereePicker(matches) {
+    const ageSelect = $('#ref-age-select'), branchSelect = $('#ref-branch-select'), searchInput = $('#ref-match-search');
+    const matchAges = new Set(matches.map(match => categoryDivision(match.category) || 'legacy'));
+    const configuredAges = data.tournamentSettings?.ageCategories || [];
+    const ages = [...AGE_CATEGORIES.filter(age => matchAges.has(age) || configuredAges.includes(age)), ...(matchAges.has('legacy') ? ['legacy'] : [])];
+    const matchBranches = new Set(matches.map(match => categoryBranch(match.category)));
+    const configuredBranches = data.tournamentSettings?.branches || [];
+    const branches = BRANCHES.filter(branch => matchBranches.has(branch) || configuredBranches.includes(branch));
+    if (!ages.length && matches.length) ages.push('legacy');
+    if (!branches.length && matches.length) branches.push(...BRANCHES.filter(branch => matches.some(match => categoryBranch(match.category) === branch)));
+    if (!ages.includes(refereeAgeFilter)) refereeAgeFilter = ages[0] || 'all';
+    if (!branches.includes(refereeBranchFilter)) refereeBranchFilter = branches[0] || 'all';
+    ageSelect.innerHTML = ages.map(age => `<option value="${age}" ${age === refereeAgeFilter ? 'selected' : ''}>${age === 'legacy' ? 'Sin división' : age[0].toLocaleUpperCase('es') + age.slice(1)}</option>`).join('') || '<option value="all">Sin categorías</option>';
+    branchSelect.innerHTML = branches.map(branch => `<option value="${branch}" ${branch === refereeBranchFilter ? 'selected' : ''}>${branch[0].toLocaleUpperCase('es') + branch.slice(1)}</option>`).join('') || '<option value="all">Sin ramas</option>';
+    searchInput.value = refereeMatchQuery;
+    renderRefereeMatchList(refereeFilteredMatches(matches));
+  }
+
+  function renderRefereeMatchList(matches) {
+    const list = $('#ref-match-list');
+    $('#ref-match-count').textContent = `${matches.length} ${matches.length === 1 ? 'partido' : 'partidos'}`;
+    list.innerHTML = matches.length ? matches.map(match => `<button type="button" class="ref-match-option ${match.id === selectedMatchId ? 'is-selected' : ''}" data-referee-match="${escapeHTML(match.id)}" role="option" aria-selected="${match.id === selectedMatchId}">
+      <span class="ref-match-option-state ${match.status === 'live' ? 'is-live' : match.status === 'final' ? 'is-final' : ''}">${statusText(match.status)}</span>
+      <strong>${escapeHTML(teamName(match.teamA))}<span>vs</span>${escapeHTML(teamName(match.teamB))}</strong>
+      <small>${escapeHTML(roundLabel(match.round))} · ${escapeHTML(shortDate(match.date))} ${escapeHTML(match.time)} · Cancha ${escapeHTML(match.court || 'por definir')}</small>
+    </button>`).join('') : '<p class="ref-match-empty">No hay partidos para estos filtros. Prueba otra categoría, rama o búsqueda.</p>';
   }
 
   function renderAdminMatchRow(match) {
@@ -1187,6 +1243,8 @@
 
   document.addEventListener('click', event => {
     if (event.target.closest('#auth-close') || event.target.id === 'auth-modal') { closeAuth(); return; }
+    const refereeMatchOption = event.target.closest('[data-referee-match]');
+    if (refereeMatchOption) { selectedMatchId = refereeMatchOption.dataset.refereeMatch; renderReferee(); return; }
     if (event.target.closest('#add-tournament-day')) {
       const input = $('#tournament-day-input');
       if (!input.value) { showToast('Selecciona una fecha primero.'); return; }
@@ -1358,8 +1416,26 @@
     }
   });
 
+  document.addEventListener('input', event => {
+    if (event.target.id !== 'ref-match-search') return;
+    refereeMatchQuery = event.target.value;
+    const filteredMatches = refereeFilteredMatches();
+    if (!filteredMatches.some(match => match.id === selectedMatchId)) {
+      selectedMatchId = preferredRefereeMatch(filteredMatches)?.id || '';
+      renderReferee();
+    } else renderRefereeMatchList(filteredMatches);
+  });
+
   document.addEventListener('change', async event => {
-    if (event.target.id === 'ref-match-select') { selectedMatchId = event.target.value; renderReferee(); return; }
+    if (event.target.id === 'ref-age-select' || event.target.id === 'ref-branch-select') {
+      if (event.target.id === 'ref-age-select') refereeAgeFilter = event.target.value;
+      else refereeBranchFilter = event.target.value;
+      refereeMatchQuery = '';
+      const filteredMatches = refereeFilteredMatches();
+      selectedMatchId = preferredRefereeMatch(filteredMatches)?.id || '';
+      renderReferee();
+      return;
+    }
     if (event.target.id === 'admin-schedule-category') { adminScheduleCategory = event.target.value; renderAdminSchedule(); return; }
     if (event.target.id === 'bracket-category') { bracketFormCategory = event.target.value; applyBracketSettingsToForm(bracketFormCategory); return; }
     if (event.target.name === 'category' && event.target.closest('#add-match-form')) {

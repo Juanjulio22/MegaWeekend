@@ -880,8 +880,8 @@ function validateData(candidate) {
   return null;
 }
 
-function publish() {
-  const message = `data: ${JSON.stringify({ data })}\n\n`;
+function publish(payload = { data }) {
+  const message = `data: ${JSON.stringify(payload)}\n\n`;
   for (const response of subscribers) response.write(message);
 }
 
@@ -1052,20 +1052,54 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
     }
     await connection.commit();
     transactionOpen = false;
+    let bracketChanged = false;
     if (matchFinished) {
-      try { await advanceBracketMatch(matchId); }
+      try { bracketChanged = await advanceBracketMatch(matchId); }
       catch (error) { console.error(`No se pudo avanzar el ganador de la llave ${matchId}: ${error.message}`); }
     }
-    data = await readTournamentData();
-    publish();
+    const scoreUpdate = await readMatchScoreUpdate(matchId);
+    if (!scoreUpdate || !applyCachedMatchScoreUpdate(scoreUpdate)) {
+      data = await readTournamentData();
+      publish();
+    } else if (bracketChanged) publish();
+    else publish({ type: 'score', scoreUpdate });
     if (matchFinished) setImmediate(() => notifyOrganizerMatchFinished(matchId).catch(error => console.error(`No se pudo preparar el aviso del partido ${matchId}: ${error.message}`)));
-    return { status: 200, data, action };
+    return { status: 200, data: bracketChanged ? data : null, scoreUpdate, action };
   } catch (error) {
     if (transactionOpen) await connection.rollback();
     throw error;
   } finally {
     connection.release();
   }
+}
+
+async function readMatchScoreUpdate(matchId) {
+  const [[match]] = await pool.execute(
+    `SELECT m.id, m.status, m.status_override AS statusOverride,
+            EXISTS (
+              SELECT 1 FROM score_events e
+               WHERE e.match_id = m.id AND e.event_type IN ('add', 'subtract', 'manual')
+                 AND NOT EXISTS (SELECT 1 FROM score_events u WHERE u.reversed_event_id = e.id)
+            ) AS undoAvailable
+       FROM matches m WHERE m.id = ? AND m.tournament_id = ?`,
+    [matchId, TOURNAMENT_ID]
+  );
+  if (!match) return null;
+  const [setRows] = await pool.execute(
+    'SELECT points_a AS pointsA, points_b AS pointsB FROM match_sets WHERE match_id = ? ORDER BY set_number',
+    [matchId]
+  );
+  return {
+    id: String(match.id), status: match.status, statusOverride: Boolean(match.statusOverride),
+    undoAvailable: Boolean(match.undoAvailable), sets: setRows.map(row => [Number(row.pointsA), Number(row.pointsB)])
+  };
+}
+
+function applyCachedMatchScoreUpdate(scoreUpdate) {
+  const match = data.matches.find(item => item.id === String(scoreUpdate.id));
+  if (!match) return false;
+  Object.assign(match, scoreUpdate);
+  return true;
 }
 
 async function readGroupDraftAssignments() {
@@ -1957,7 +1991,7 @@ async function handleAPI(request, response, url) {
       await refreshAutomaticMatchStatus(matchId);
       const result = await recordPoint(matchId, body.side, session.userId, body.action || 'add', { pointsA: body.pointsA, pointsB: body.pointsB });
       if (result.error) return sendJSON(response, result.status, { error: result.error });
-      return sendJSON(response, 200, result.data);
+      return sendJSON(response, 200, result.data ? { data: result.data } : { scoreUpdate: result.scoreUpdate });
     } finally {
       scoreRequestsInProgress.delete(matchId);
     }

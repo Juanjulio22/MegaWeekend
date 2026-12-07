@@ -55,6 +55,16 @@
     renderAll();
   }
 
+  function applyScoreUpdate(payload) {
+    if (payload?.data?.matches) { data = payload.data; return true; }
+    const scoreUpdate = payload?.scoreUpdate;
+    if (!scoreUpdate) return false;
+    const match = data.matches.find(item => String(item.id) === String(scoreUpdate.id));
+    if (!match) return false;
+    Object.assign(match, scoreUpdate);
+    return true;
+  }
+
   // La sesión venció o no tiene permiso: se vuelve a la vista pública y se pide ingresar de nuevo.
   function sessionExpired(role) {
     authRole = null;
@@ -1097,7 +1107,8 @@
       const response = await fetch('/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ matchId, side, action }) });
       if (response.status === 401 || response.status === 403) { sessionExpired('referee'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo actualizar el marcador.'));
-      data = await response.json();
+      const scoreResult = await response.json();
+      if (!applyScoreUpdate(scoreResult)) { await refreshData(); return; }
       renderAll();
       showToast(action === 'undo' ? 'Se deshizo el último cambio.' : action === 'subtract' ? 'Punto quitado.' : 'Punto agregado.');
     } catch (error) {
@@ -1132,7 +1143,8 @@
       const response = await fetch('/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ matchId, action: 'manual', pointsA, pointsB }) });
       if (response.status === 401 || response.status === 403) { sessionExpired('referee'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo guardar el marcador escrito.'));
-      data = await response.json();
+      const scoreResult = await response.json();
+      if (!applyScoreUpdate(scoreResult)) { await refreshData(); return; }
       renderAll();
       showToast('Marcador del set actualizado.');
     } catch (error) {
@@ -1510,6 +1522,11 @@
         events.onmessage = event => {
           try {
             const update = JSON.parse(event.data);
+            if (update.type === 'score' && update.scoreUpdate) {
+              if (applyScoreUpdate(update)) renderAll();
+              else refreshData();
+              return;
+            }
             if (update.data?.teams && update.data?.matches) {
               data = update.data;
               if (!data.setupComplete && authRole === 'referee') { authRole = null; authName = ''; }

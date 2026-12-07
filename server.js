@@ -454,7 +454,6 @@ async function advanceBracketMatch(matchId) {
     await connection.beginTransaction();
     const [bracketRows] = await connection.execute('SELECT category, bracket_json AS bracketJson FROM tournament_brackets WHERE tournament_id = ? FOR UPDATE', [TOURNAMENT_ID]);
     let changed = false;
-    const changedBrackets = [];
     for (const row of bracketRows) {
       const bracket = parseBracketJSON(row.bracketJson);
       if (!bracket) continue;
@@ -474,20 +473,9 @@ async function advanceBracketMatch(matchId) {
       await syncBracketMatches(connection, bracket);
       await saveBracketDocument(connection, bracket);
       changed = true;
-      changedBrackets.push(bracket);
     }
     await connection.commit();
-    for (const changedBracket of changedBrackets) {
-      data.brackets = [...data.brackets.filter(item => item.category !== changedBracket.category), changedBracket];
-      for (const round of changedBracket.rounds) for (const node of round.matches) {
-        if (!node.matchId || !node.teamA || !node.teamB) continue;
-        const cachedMatch = data.matches.find(item => item.id === String(node.matchId));
-        if (cachedMatch?.status === 'scheduled') {
-          cachedMatch.teamA = String(node.teamA);
-          cachedMatch.teamB = String(node.teamB);
-        }
-      }
-    }
+    if (changed) data = await readTournamentData();
     return changed;
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }

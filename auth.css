@@ -4,11 +4,10 @@
 .auth-overlay{position:fixed;z-index:30;inset:0;background:rgba(0,0,0,.78);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);display:grid;place-items:center;padding:18px;overflow:auto}
 .auth-dialog{width:min(100%,410px);position:relative;background:linear-gradient(180deg,rgba(255,204,0,.06),transparent 40%),var(--surface);border:1px solid var(--line);border-radius:20px;padding:30px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
 .auth-dialog[data-role=admin]{background:linear-gradient(180deg,rgba(255,204,0,.08),transparent 40%),var(--surface)}
-.auth-dialog[data-role=admin] .auth-mark{background:var(--amber)}
 .auth-dialog[data-role=admin] .eyebrow{color:var(--amber)}
 .auth-close{position:absolute;right:14px;top:12px;border:0;background:none;color:var(--muted);font-size:24px;cursor:pointer;line-height:1}
 .auth-close:hover{color:var(--text)}
-.auth-mark{display:grid;place-items:center;width:38px;height:38px;margin-bottom:20px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font:600 10px 'DM Mono',monospace}
+.auth-mark{display:block;width:40px;height:40px;margin-bottom:20px;border-radius:10px;object-fit:contain}
 .auth-dialog .eyebrow{margin-bottom:8px;color:var(--accent)}
 .auth-dialog h2{font:600 27px 'Space Grotesk',sans-serif;letter-spacing:-.8px;margin:0}
 .auth-description{margin:10px 0 18px;color:var(--text-2);font-size:11px;line-height:1.6}

@@ -843,6 +843,18 @@
     if (showMessage) showToast('Jornada y distribución guardadas como borrador.');
   }
 
+  async function loadUndoRequests() {
+    const container = $('#undo-request-list');
+    if (!container || authRole !== 'admin') return;
+    try {
+      const response = await fetch('/api/admin/score-undo-requests', { credentials: 'same-origin', cache: 'no-store' });
+      if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudieron cargar las solicitudes.'));
+      const requests = (await response.json()).requests || [];
+      container.innerHTML = requests.length ? requests.map(item => `<article class="undo-request-row"><div><strong>${escapeHTML(item.refereeName)}</strong><p>${escapeHTML(teamName(item.teamA))} vs ${escapeHTML(teamName(item.teamB))}</p></div><div class="undo-request-actions"><button class="button button-primary" data-undo-decision="approve" data-undo-request="${escapeHTML(item.id)}">Confirmar y deshacer</button><button class="button button-ghost" data-undo-decision="reject" data-undo-request="${escapeHTML(item.id)}">Rechazar</button></div></article>`).join('') : '<p class="sidebar-intro">No hay solicitudes pendientes.</p>';
+    } catch (error) { container.innerHTML = `<p class="form-hint">${escapeHTML(error.message)}</p>`; }
+  }
+
   async function loadAdminReferees() {
     try {
       const response = await fetch('/api/admin/referees', { credentials: 'same-origin', cache: 'no-store' });
@@ -1163,10 +1175,11 @@
     scoreUpdateBusy = true;
     $$('#ref-scoreboard [data-score-action], #manual-score-form button, #manual-score-form input').forEach(control => { control.disabled = true; });
     try {
-      const response = await fetch('/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ matchId, side, action }) });
+      const response = await fetch(action === 'undo' ? '/api/score/undo-request' : '/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(action === 'undo' ? { matchId } : { matchId, side, action }) });
       if (response.status === 401 || response.status === 403) { sessionExpired('referee'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo actualizar el marcador.'));
       const scoreResult = await response.json();
+      if (action === 'undo') { showToast('Solicitud enviada al organizador para confirmación.'); return; }
       if (!applyScoreUpdate(scoreResult)) { await refreshData(); return; }
       renderAll();
       showToast(action === 'undo' ? 'Se deshizo el último cambio.' : action === 'subtract' ? 'Punto quitado.' : action === 'walkover' ? 'Marca W actualizada.' : 'Punto agregado.');
@@ -1233,7 +1246,7 @@
       closeAuth();
       renderAll();
       setView(requestedView || 'public');
-      if (authRole === 'admin' && data.setupComplete) await loadAdminGroups();
+      if (authRole === 'admin' && data.setupComplete) { await loadAdminGroups(); await loadUndoRequests(); }
       showToast(register ? 'Cuenta de árbitro creada. ¡Bienvenido!' : authRole === 'admin' ? 'Sesión de organizador iniciada.' : 'Sesión de árbitro iniciada.');
     } catch (error) {
       $('#auth-error').textContent = error instanceof TypeError ? 'No hay conexión con el servidor.' : error.message;
@@ -1336,6 +1349,7 @@
       if (adminTab.dataset.adminTab === 'brackets') loadAdminBrackets();
       if (adminTab.dataset.adminTab === 'referees') loadAdminReferees();
       if (adminTab.dataset.adminTab === 'account') loadOrganizerAccount();
+      if (adminTab.dataset.adminTab === 'schedule') loadUndoRequests();
       return;
     }
     if (event.target.closest('#save-groups-draft')) {
@@ -1373,6 +1387,19 @@
       return;
     }
     if (event.target.closest('#refresh-referees')) { loadAdminReferees(); return; }
+    if (event.target.closest('#refresh-undo-requests')) { loadUndoRequests(); return; }
+    const undoDecision = event.target.closest('[data-undo-decision]');
+    if (undoDecision) {
+      const requestId = undoDecision.dataset.undoRequest, decision = undoDecision.dataset.undoDecision;
+      undoDecision.disabled = true;
+      fetch(`/api/admin/score-undo-requests/${encodeURIComponent(requestId)}/${decision}`, { method: 'POST', credentials: 'same-origin' }).then(async response => {
+        if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+        if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo atender la solicitud.'));
+        const result = await response.json(); if (result.data) data = result.data;
+        renderAll(); await loadUndoRequests(); showToast(decision === 'approve' ? 'Cambio revertido con autorización.' : 'Solicitud rechazada.');
+      }).catch(error => { showToast(error.message); loadUndoRequests(); });
+      return;
+    }
     const deactivateReferee = event.target.closest('[data-deactivate-referee]');
     if (deactivateReferee) {
       const referee = adminReferees.find(item => item.id === deactivateReferee.dataset.deactivateReferee);

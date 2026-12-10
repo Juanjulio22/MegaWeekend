@@ -961,6 +961,7 @@
     if (!form) return;
     const settings = data.tournamentSettings || {};
     form.elements.setsCount.value = String(settings.setsCount || 3);
+    form.elements.suddenDeath.value = settings.suddenDeath ? '1' : '0';
     $('#match-set-targets').innerHTML = pointFieldsMarkup(form.elements.setsCount.value, settings.pointsPerSet || [25, 25, 15, 25, 25], '');
   }
 
@@ -1204,7 +1205,7 @@
     const setNumber = Math.max(1, match.sets.length);
     const target = Number((match.pointsPerSet || [25, 25, 15, 25, 25])[setNumber - 1] || (setNumber === 3 ? 15 : 25));
     const high = Math.max(pointsA, pointsB), low = Math.min(pointsA, pointsB), difference = high - low;
-    if (high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
+    if (!match.suddenDeath && high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
       showToast(`Ese marcador no es válido: con objetivo de ${target}, el set habría terminado antes. Al superar el objetivo, solo continúa desde un desempate y se gana por 2.`);
       return;
     }
@@ -1631,12 +1632,14 @@
       apiMode = true;
       const session = await fetch('/api/me', { credentials: 'same-origin' });
       if (session.ok) { const me = await session.json(); authRole = me.role; authName = me.name || ''; }
-      if (authRole === 'admin' && data.setupComplete) await loadAdminGroups();
+      if (authRole === 'admin' && data.setupComplete) { await loadAdminGroups(); await loadUndoRequests(); }
       if ('EventSource' in window) {
         const events = new EventSource('/api/events');
         events.onmessage = event => {
           try {
             const update = JSON.parse(event.data);
+            if (update.type === 'score-undo-request' && authRole === 'admin') { loadUndoRequests(); return; }
+            if (update.type === 'score-undo-response' && authRole === 'referee') { showToast(update.approved ? 'El organizador autorizó deshacer el cambio.' : 'El organizador rechazó la solicitud de reversión.'); return; }
             if (update.type === 'score' && update.scoreUpdate) {
               if (applyScoreUpdate(update)) renderAll();
               else refreshData();

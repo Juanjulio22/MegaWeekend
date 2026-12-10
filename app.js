@@ -1015,7 +1015,7 @@
       authName = user.name || '';
       renderAll();
       setView(role);
-      if (role === 'admin' && data.setupComplete) await loadAdminGroups();
+      if (role === 'admin' && data.setupComplete) { await loadAdminGroups(); await loadUndoRequests(); }
       showToast(role === 'admin' ? 'Panel del organizador listo para probar.' : 'Panel del árbitro listo para probar.');
     } catch (error) { showToast(error.message || 'No se pudo iniciar el modo de pruebas.'); }
   }

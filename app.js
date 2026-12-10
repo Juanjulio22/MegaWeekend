@@ -197,7 +197,7 @@
         ${renderSetChips(match)}
       </div>
       ${!match.sets.length ? '<div class="card-score-spacer"></div>' : ''}
-      <div class="match-bottom"><span class="court-name">⌖ &nbsp;${escapeHTML(match.court)}</span><span>${match.isWalkover ? 'W · WALKOVER' : match.status === 'final' ? 'RESULTADO' : match.status === 'live' ? 'PUNTO A PUNTO' : 'PROGRAMADO'}</span></div>
+      <div class="match-bottom"><span class="court-name">⌖ &nbsp;${escapeHTML(match.court)}</span><span>${match.isWalkover ? 'W' : match.status === 'final' ? 'RESULTADO' : match.status === 'live' ? 'PUNTO A PUNTO' : 'PROGRAMADO'}</span></div>
     </article>`;
   }
 

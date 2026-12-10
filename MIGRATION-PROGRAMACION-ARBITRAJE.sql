@@ -12,7 +12,7 @@ BEGIN
   END IF;
 END$$
 DELIMITER ;
-CALL mw_add_feature_column('tournaments', 'schedule_mode', "ENUM('continuous','by_time') NOT NULL DEFAULT 'continuous'");
+CALL mw_add_feature_column('tournaments', 'schedule_mode', 'ENUM(''continuous'',''by_time'') NOT NULL DEFAULT ''continuous''');
 CALL mw_add_feature_column('tournaments', 'home_and_away', 'BOOLEAN NOT NULL DEFAULT FALSE');
 CALL mw_add_feature_column('tournaments', 'sudden_death', 'BOOLEAN NOT NULL DEFAULT FALSE');
 CALL mw_add_feature_column('matches', 'sudden_death', 'BOOLEAN NOT NULL DEFAULT FALSE');

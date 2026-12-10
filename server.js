@@ -1874,6 +1874,14 @@ async function handleAPI(request, response, url) {
     for (const [token, session] of sessions) if (String(session.userId) === refereeMatch[1]) sessions.delete(token);
     return sendJSON(response, 200, { ok: true, id: refereeMatch[1] });
   }
+  const refereeActivation = url.pathname.match(/^\/api\/admin\/referees\/(\d+)$/);
+  if (refereeActivation && request.method === 'POST') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    if (!data.setupComplete) return sendJSON(response, 409, { error: 'Primero crea el torneo.' });
+    const [result] = await pool.execute("UPDATE users SET is_active = TRUE WHERE id = ? AND role = 'referee' AND is_active = FALSE", [refereeActivation[1]]);
+    if (!result.affectedRows) return sendJSON(response, 404, { error: 'No se encontró un árbitro desactivado con ese ID.' });
+    return sendJSON(response, 200, { ok: true, id: refereeActivation[1] });
+  }
   if (url.pathname === '/api/me' && request.method === 'GET') {
     const session = requestSession(request);
     if (session?.role === 'referee' && !data.setupComplete) {
@@ -1994,6 +2002,14 @@ async function handleAPI(request, response, url) {
     }
     scoreRequestsInProgress.add(matchId);
     try {
+      if (body.action === 'walkover') {
+        const [[match]] = await pool.execute('SELECT id FROM matches WHERE id = ? AND tournament_id = ? LIMIT 1', [matchId, TOURNAMENT_ID]);
+        if (!match) return sendJSON(response, 404, { error: 'No se encontró el partido.' });
+        await pool.execute('UPDATE matches SET is_walkover = NOT is_walkover WHERE id = ? AND tournament_id = ?', [matchId, TOURNAMENT_ID]);
+        data = await readTournamentData();
+        publish();
+        return sendJSON(response, 200, { data });
+      }
       await refreshAutomaticMatchStatus(matchId);
       const result = await recordPoint(matchId, body.side, session.userId, body.action || 'add', { pointsA: body.pointsA, pointsB: body.pointsB });
       if (result.error) return sendJSON(response, result.status, { error: result.error });

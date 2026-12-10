@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS tournaments (
   age_categories JSON NULL,
   tournament_days JSON NULL,
   bracket_settings JSON NULL,
+  schedule_mode ENUM('continuous', 'by_time') NOT NULL DEFAULT 'continuous',
+  home_and_away BOOLEAN NOT NULL DEFAULT FALSE,
+  sudden_death BOOLEAN NOT NULL DEFAULT FALSE,
   sets_count TINYINT UNSIGNED NOT NULL DEFAULT 3,
   points_set_1 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
   points_set_2 SMALLINT UNSIGNED NOT NULL DEFAULT 25,
@@ -86,6 +89,8 @@ CREATE TABLE IF NOT EXISTS matches (
   status ENUM('scheduled', 'live', 'final') NOT NULL DEFAULT 'scheduled',
   finished_notified_at TIMESTAMP NULL DEFAULT NULL,
   status_override BOOLEAN NOT NULL DEFAULT FALSE,
+  sudden_death BOOLEAN NOT NULL DEFAULT FALSE,
+  is_walkover BOOLEAN NOT NULL DEFAULT FALSE,
   round VARCHAR(32) NOT NULL DEFAULT 'group',
   duration_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 120,
   sets_count TINYINT UNSIGNED NOT NULL DEFAULT 3,
@@ -198,6 +203,24 @@ CREATE TABLE IF NOT EXISTS score_events (
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_score_events_reversed_event FOREIGN KEY (reversed_event_id) REFERENCES score_events (id)
     ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Solicitudes de árbitros para revertir el último evento de marcador, aprobadas por el organizador.
+CREATE TABLE IF NOT EXISTS score_undo_requests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  tournament_id BIGINT UNSIGNED NOT NULL,
+  match_id VARCHAR(80) NOT NULL,
+  referee_user_id BIGINT UNSIGNED NOT NULL,
+  status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+  requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  responded_at TIMESTAMP NULL DEFAULT NULL,
+  responded_by BIGINT UNSIGNED NULL,
+  PRIMARY KEY (id),
+  KEY ix_undo_requests_pending (tournament_id, status, requested_at),
+  CONSTRAINT fk_undo_requests_tournament FOREIGN KEY (tournament_id) REFERENCES tournaments (id) ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_undo_requests_match FOREIGN KEY (match_id) REFERENCES matches (id) ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_undo_requests_referee FOREIGN KEY (referee_user_id) REFERENCES users (id) ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_undo_requests_organizer FOREIGN KEY (responded_by) REFERENCES users (id) ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Torneo inicial. owner_user_id queda NULL hasta que el servidor cree la cuenta del organizador.

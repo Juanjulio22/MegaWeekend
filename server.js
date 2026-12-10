@@ -1339,6 +1339,44 @@ async function publishGroupDraft(category) {
          FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'draft' AND category = ?`,
       [TOURNAMENT_ID, category]
     );
+    const [publishedTeams] = await connection.execute(
+      `SELECT team_id AS teamId, group_name AS groupName FROM tournament_group_assignments
+        WHERE tournament_id = ? AND publication_state = 'published' AND category = ? ORDER BY group_name, team_id`,
+      [TOURNAMENT_ID, category]
+    );
+    const byGroup = new Map();
+    for (const row of publishedTeams) {
+      const members = byGroup.get(row.groupName) || [];
+      members.push(String(row.teamId));
+      byGroup.set(row.groupName, members);
+    }
+    const scheduledDays = data.tournamentSettings?.days || [];
+    const legs = data.tournamentSettings?.homeAndAway ? 2 : 1;
+    let fixtureIndex = 0;
+    for (const [groupName, members] of byGroup) {
+      for (let first = 0; first < members.length; first++) {
+        for (let second = first + 1; second < members.length; second++) {
+          for (let leg = 0; leg < legs; leg++) {
+            const home = leg === 0 ? members[first] : members[second];
+            const away = leg === 0 ? members[second] : members[first];
+            const id = `grp-${crypto.createHash('sha1').update(`${TOURNAMENT_ID}|${category}|${groupName}|${home}|${away}`).digest('hex').slice(0, 28)}`;
+            const dayIndex = data.tournamentSettings?.scheduleMode === 'continuous' ? Math.floor(fixtureIndex / 5) : 0;
+            const date = config.sessionDate || scheduledDays[Math.min(dayIndex, Math.max(0, scheduledDays.length - 1))] || null;
+            const slot = data.tournamentSettings?.scheduleMode === 'continuous' ? fixtureIndex % 5 : 0;
+            const time = `${String(8 + Math.floor(slot * 120 / 60)).padStart(2, '0')}:${String((slot * 120) % 60).padStart(2, '0')}:00`;
+            const targets = [25, 25, 15, 25, 25].map((fallback, index) => Number(config.pointsPerSet?.[index] || fallback));
+            await connection.execute(
+              `INSERT IGNORE INTO matches
+                (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time, status, status_override,
+                 sudden_death, is_walkover, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
+               VALUES (?, ?, ?, ?, 'Por asignar', ?, ?, 'scheduled', FALSE, ?, FALSE, 'group', 120, ?, ?, ?, ?, ?, ?)`,
+              [id, TOURNAMENT_ID, home, away, date, time, Boolean(data.tournamentSettings?.suddenDeath), config.setsCount, ...targets]
+            );
+            fixtureIndex++;
+          }
+        }
+      }
+    }
     await connection.commit();
     data = await readTournamentData();
     publish();

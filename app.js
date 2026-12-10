@@ -541,7 +541,7 @@
       ${authRole === 'referee' ? `<details class="manual-score-entry">
         <summary>Ingresar marcador escribiendo</summary>
         <form id="manual-score-form" class="manual-score-form">
-          <p class="form-hint">Segunda opción rápida: escribe el marcador del set actual. Esto reemplaza los puntos de este set. Objetivo: ${currentSetTarget}; si se supera, el set debe llegar a un desempate y terminar con 2 puntos de ventaja.</p>
+          <p class="form-hint">Segunda opción rápida: escribe el marcador del set actual. Esto reemplaza los puntos de este set. Objetivo: ${currentSetTarget}; ${match.suddenDeath ? 'con punto muerte, el set termina al alcanzar el objetivo.' : 'si se supera, el set debe llegar a un desempate y terminar con 2 puntos de ventaja.'}</p>
           <div class="manual-score-fields">
             <label> ${escapeHTML(a)} <input name="pointsA" type="number" min="0" max="999" step="1" inputmode="numeric" value="${current[0]}" required ${canScore ? '' : 'disabled'} /></label>
             <span>–</span>

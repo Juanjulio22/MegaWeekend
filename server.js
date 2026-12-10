@@ -1306,6 +1306,12 @@ async function publishGroupDraft(category) {
   if (!VALID_CATEGORIES.has(category)) return { status: 400, error: 'Selecciona una categoría válida para publicar.' };
   const [[activeBracket]] = await pool.execute('SELECT category FROM tournament_brackets WHERE tournament_id = ? AND category = ? LIMIT 1', [TOURNAMENT_ID, category]);
   if (activeBracket) return { status: 409, error: `Retira primero las llaves de ${category}; los grupos de otras categorías se pueden publicar sin cambiarlas.` };
+  const [[startedFixtures]] = await pool.execute(
+    `SELECT COUNT(*) AS total FROM matches m JOIN teams t ON t.id = m.team_a_id
+      WHERE m.tournament_id = ? AND m.id LIKE 'grp-%' AND m.round = 'group' AND t.category = ?
+        AND (m.status <> 'scheduled' OR m.is_walkover = TRUE)`, [TOURNAMENT_ID, category]
+  );
+  if (Number(startedFixtures.total) > 0) return { status: 409, error: 'No puedes volver a publicar grupos después de iniciar o marcar un partido W.' };
   const config = (await readGroupDraftConfigurations()).find(item => item.category === category);
   if (!config) return { status: 409, error: 'Configura la jornada y elige sus equipos antes de publicar.' };
   {
@@ -1337,6 +1343,14 @@ async function publishGroupDraft(category) {
        SELECT tournament_id, 'published', category, tournament_name, session_name, session_date, team_ids,
               group_count, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5
          FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'draft' AND category = ?`,
+      [TOURNAMENT_ID, category]
+    );
+    await connection.execute(
+      `DELETE m FROM matches m
+        JOIN teams t ON t.id = m.team_a_id
+        LEFT JOIN match_sets s ON s.match_id = m.id
+       WHERE m.tournament_id = ? AND m.id LIKE 'grp-%' AND m.round = 'group' AND t.category = ?
+         AND m.status = 'scheduled' AND m.is_walkover = FALSE AND s.match_id IS NULL`,
       [TOURNAMENT_ID, category]
     );
     const [publishedTeams] = await connection.execute(

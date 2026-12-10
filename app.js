@@ -197,7 +197,7 @@
         ${renderSetChips(match)}
       </div>
       ${!match.sets.length ? '<div class="card-score-spacer"></div>' : ''}
-      <div class="match-bottom"><span class="court-name">⌖ &nbsp;${escapeHTML(match.court)}</span><span>${match.isWalkover ? 'W' : match.status === 'final' ? 'RESULTADO' : match.status === 'live' ? 'PUNTO A PUNTO' : 'PROGRAMADO'}</span></div>
+      <div class="match-bottom"><span class="court-name">⌖ &nbsp;${escapeHTML(match.court)}</span><span>${match.isWalkover ? 'W · Walkover' : match.status === 'final' ? 'RESULTADO' : match.status === 'live' ? 'PUNTO A PUNTO' : 'PROGRAMADO'}</span></div>
     </article>`;
   }
 
@@ -537,7 +537,7 @@
         <button class="score-action score-subtract" data-score="1" data-score-action="subtract" ${canCorrect && current[1] > 0 ? '' : 'disabled'}><strong>Quitar a ${escapeHTML(b)}</strong><span>−</span></button>
       </div>
       <button class="score-undo" data-score-action="undo" ${canUndo ? '' : 'disabled'}>↶ Deshacer el último cambio</button>
-      <button class="button button-ghost walkover-toggle" data-score-action="walkover">${match.isWalkover ? 'Quitar marca W' : 'Marcar W · Walkover'}</button>
+      <button class="button button-ghost walkover-toggle" data-score-action="walkover">${match.isWalkover ? 'Quitar marca W' : 'Marcar W'}</button>
       ${authRole === 'referee' ? `<details class="manual-score-entry">
         <summary>Ingresar marcador escribiendo</summary>
         <form id="manual-score-form" class="manual-score-form">

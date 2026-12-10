@@ -519,7 +519,7 @@
     const wins = setWins(match);
     const canScore = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
     const canCorrect = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
-    const canUndo = canCorrect && match.undoAvailable;
+    const canUndo = authRole === 'referee' && !scoreUpdateBusy && match.undoAvailable;
     const winner = match.status === 'final' && wins[0] !== wins[1] ? (wins[0] > wins[1] ? 0 : 1) : -1;
     $('#ref-scoreboard').innerHTML = `<div class="ref-score-wrap">
       <div class="ref-match-info"><span class="ref-live-label">${statusText(match.status)}</span><span>${escapeHTML(match.court)} &nbsp;·&nbsp; ${escapeHTML(shortDate(match.date))} ${escapeHTML(match.time)}</span></div>

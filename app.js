@@ -537,6 +537,7 @@
         <button class="score-action score-subtract" data-score="1" data-score-action="subtract" ${canCorrect && current[1] > 0 ? '' : 'disabled'}><strong>Quitar a ${escapeHTML(b)}</strong><span>−</span></button>
       </div>
       <button class="score-undo" data-score-action="undo" ${canUndo ? '' : 'disabled'}>↶ Deshacer el último cambio</button>
+      <button class="button button-ghost walkover-toggle" data-score-action="walkover">${match.isWalkover ? 'Quitar marca W' : 'Marcar W · Walkover'}</button>
       ${authRole === 'referee' ? `<details class="manual-score-entry">
         <summary>Ingresar marcador escribiendo</summary>
         <form id="manual-score-form" class="manual-score-form">
@@ -770,7 +771,7 @@
   function renderAdminReferees() {
     const container = $('#admin-referee-list');
     if (!container) return;
-    container.innerHTML = adminReferees.length ? `<div class="referee-admin-table"><div class="referee-admin-head"><span>ID</span><span>ÁRBITRO</span><span>CORREO</span><span>ESTADO</span><span>ACCIÓN</span></div>${adminReferees.map(referee => `<div class="referee-admin-row"><strong>${escapeHTML(referee.id)}</strong><span>${escapeHTML(referee.name)}</span><span>${escapeHTML(referee.email)}</span><span>${referee.isActive ? 'Activo' : 'Desactivado'}${referee.scoreEvents ? ` · ${referee.scoreEvents} eventos de marcador` : ''}</span>${referee.isActive ? `<button class="button button-danger" data-deactivate-referee="${escapeHTML(referee.id)}">Desactivar</button>` : '<span class="quiet-tag">SIN ACCESO</span>'}</div>`).join('')}</div>` : '<p class="sidebar-intro">Aún no hay perfiles de árbitros registrados.</p>';
+    container.innerHTML = adminReferees.length ? `<div class="referee-admin-table"><div class="referee-admin-head"><span>ID</span><span>ÁRBITRO</span><span>CORREO</span><span>ESTADO</span><span>ACCIÓN</span></div>${adminReferees.map(referee => `<div class="referee-admin-row"><strong>${escapeHTML(referee.id)}</strong><span>${escapeHTML(referee.name)}</span><span>${escapeHTML(referee.email)}</span><span>${referee.isActive ? 'Activo' : 'Desactivado'}${referee.scoreEvents ? ` · ${referee.scoreEvents} eventos de marcador` : ''}</span>${referee.isActive ? `<button class="button button-danger" data-deactivate-referee="${escapeHTML(referee.id)}">Desactivar</button>` : `<button class="button button-ghost" data-reactivate-referee="${escapeHTML(referee.id)}">Reactivar</button>`}</div>`).join('')}</div>` : '<p class="sidebar-intro">Aún no hay perfiles de árbitros registrados.</p>';
   }
 
   async function loadAdminGroups(category = selectedGroupCategory()) {
@@ -1168,7 +1169,7 @@
       const scoreResult = await response.json();
       if (!applyScoreUpdate(scoreResult)) { await refreshData(); return; }
       renderAll();
-      showToast(action === 'undo' ? 'Se deshizo el último cambio.' : action === 'subtract' ? 'Punto quitado.' : 'Punto agregado.');
+      showToast(action === 'undo' ? 'Se deshizo el último cambio.' : action === 'subtract' ? 'Punto quitado.' : action === 'walkover' ? 'Marca W actualizada.' : 'Punto agregado.');
     } catch (error) {
       showToast(error.message || 'No hay conexión con el servidor.');
     } finally {
@@ -1381,6 +1382,15 @@
         if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo desactivar el perfil.'));
         await loadAdminReferees();
         showToast(`Árbitro ID ${referee.id} desactivado.`);
+      }).catch(error => showToast(error.message));
+      return;
+    }
+    const reactivateReferee = event.target.closest('[data-reactivate-referee]');
+    if (reactivateReferee) {
+      fetch(`/api/admin/referees/${encodeURIComponent(reactivateReferee.dataset.reactivateReferee)}`, { method: 'POST', credentials: 'same-origin' }).then(async response => {
+        if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+        if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo reactivar el perfil.'));
+        await loadAdminReferees(); showToast('Perfil de árbitro reactivado.');
       }).catch(error => showToast(error.message));
       return;
     }

@@ -1782,6 +1782,9 @@ async function handleAPI(request, response, url) {
     if (!VALID_CATEGORIES.has(category)) return sendJSON(response, 400, { error: 'Selecciona una categoría válida.' });
     const [[activeBracket]] = await pool.execute('SELECT category FROM tournament_brackets WHERE tournament_id = ? AND category = ? LIMIT 1', [TOURNAMENT_ID, category]);
     if (activeBracket) return sendJSON(response, 409, { error: `Retira primero las llaves de ${category} para quitar sus grupos publicados.` });
+    const [[startedFixtures]] = await pool.execute(`SELECT COUNT(*) AS total FROM matches m JOIN teams t ON t.id = m.team_a_id WHERE m.tournament_id = ? AND m.id LIKE 'grp-%' AND t.category = ? AND (m.status <> 'scheduled' OR m.is_walkover = TRUE)`, [TOURNAMENT_ID, category]);
+    if (Number(startedFixtures.total) > 0) return sendJSON(response, 409, { error: 'No puedes retirar grupos después de iniciar o marcar un partido W.' });
+    await pool.execute(`DELETE m FROM matches m JOIN teams t ON t.id = m.team_a_id LEFT JOIN match_sets s ON s.match_id = m.id WHERE m.tournament_id = ? AND m.id LIKE 'grp-%' AND t.category = ? AND m.status = 'scheduled' AND m.is_walkover = FALSE AND s.match_id IS NULL`, [TOURNAMENT_ID, category]);
     await pool.execute("DELETE FROM tournament_group_assignments WHERE tournament_id = ? AND publication_state = 'published' AND category = ?", [TOURNAMENT_ID, category]);
     await pool.execute("DELETE FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'published' AND category = ?", [TOURNAMENT_ID, category]);
     data = await readTournamentData();

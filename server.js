@@ -1793,11 +1793,13 @@ async function handleAPI(request, response, url) {
     if (!requestRow) return sendJSON(response, 404, { error: 'La solicitud ya fue atendida o no existe.' });
     if (undoDecision[2] === 'reject') {
       await pool.execute("UPDATE score_undo_requests SET status = 'rejected', responded_at = CURRENT_TIMESTAMP, responded_by = ? WHERE id = ? AND status = 'pending'", [session.userId, requestRow.id]);
+      publish({ type: 'score-undo-response', matchId: String(requestRow.matchId), approved: false });
       return sendJSON(response, 200, { ok: true });
     }
     const undo = await recordPoint(String(requestRow.matchId), null, requestRow.refereeId, 'undo');
     if (undo.error) return sendJSON(response, undo.status, { error: undo.error });
     await pool.execute("UPDATE score_undo_requests SET status = 'approved', responded_at = CURRENT_TIMESTAMP, responded_by = ? WHERE id = ? AND status = 'pending'", [session.userId, requestRow.id]);
+    publish({ type: 'score-undo-response', matchId: String(requestRow.matchId), approved: true });
     return sendJSON(response, 200, { ok: true, data });
   }
   if (url.pathname === '/api/admin/referees' && request.method === 'GET') {

@@ -980,7 +980,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
       const high = Math.max(manualScore.pointsA, manualScore.pointsB);
       const low = Math.min(manualScore.pointsA, manualScore.pointsB);
       const difference = high - low;
-      if (high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
+      if (!match.suddenDeath && high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
         await connection.rollback(); transactionOpen = false;
         return { status: 409, error: `Ese marcador no es válido: con objetivo de ${target}, el set habría terminado antes. Al superar el objetivo, solo continúa desde un desempate y se gana por 2.` };
       }

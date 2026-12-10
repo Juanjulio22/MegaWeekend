@@ -189,7 +189,7 @@
     const liveScore = match.status === 'live' && current;
     const setLabels = match.status === 'live' ? `<span class="match-status live">${statusText(match.status)}</span><span>SET ${match.sets.length}</span>` : `<span class="match-status ${match.status === 'final' ? 'final' : ''}">${statusText(match.status)}</span>`;
     return `<article class="match-card ${escapeHTML(match.status)}">
-      <div class="match-meta"><div class="match-meta-left"><span class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</span><span class="round-tag">${roundLabel(match.round)}</span>${setLabels}</div><span>${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)}</span></div>
+      <div class="match-meta"><div class="match-meta-left"><span class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</span><span class="round-tag">${roundLabel(match.round)}</span>${setLabels}</div><span>${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)}</span>${match.isWalkover ? '<b class="walkover-tag">W</b>' : ''}</div>
       ${liveScore ? `<div class="card-current-score"><span>${current[0]}</span><span>${current[1]}</span><small>SET ${match.sets.length}</small></div>` : match.status === 'scheduled' ? `<div class="card-upcoming">VS</div>` : ''}
       <div class="match-teams">
         <div class="team-line">${teamBadge(match.teamA)}<span class="team-name ${finalWinner === 0 ? 'winner' : ''}">${escapeHTML(a)}</span></div><span class="team-set-count ${finalWinner === 0 ? 'winner' : ''}">${wins[0]}</span>
@@ -197,7 +197,7 @@
         ${renderSetChips(match)}
       </div>
       ${!match.sets.length ? '<div class="card-score-spacer"></div>' : ''}
-      <div class="match-bottom"><span class="court-name">⌖ &nbsp;${escapeHTML(match.court)}</span><span>${match.status === 'final' ? 'RESULTADO' : match.status === 'live' ? 'PUNTO A PUNTO' : 'PROGRAMADO'}</span></div>
+      <div class="match-bottom"><span class="court-name">⌖ &nbsp;${escapeHTML(match.court)}</span><span>${match.isWalkover ? 'W · WALKOVER' : match.status === 'final' ? 'RESULTADO' : match.status === 'live' ? 'PUNTO A PUNTO' : 'PROGRAMADO'}</span></div>
     </article>`;
   }
 
@@ -264,6 +264,8 @@
     }
     return [...rows.values()].sort((a, b) => compareStandingsRows(a, b, rankingCriteriaForCategory(group.category)));
   }
+
+  function groupMatchCount(group) { const n = group.teams.length; return n * (n - 1) / 2 * (data.tournamentSettings?.homeAndAway ? 2 : 1); }
 
   function renderGroupStandings(group) {
     const coefficient = (won, lost, played) => !played ? '—' : lost === 0 ? '∞' : (won / lost).toFixed(3);
@@ -476,7 +478,7 @@
       return `<section class="published-session">
         <header class="published-session-heading"><p class="eyebrow">${escapeHTML(config.tournamentName || data.tournamentName || 'TorneoEnVivo')}</p>
           <h3>${escapeHTML(config.sessionName || 'Grupos del torneo')}</h3><p>${escapeHTML(config.sessionDate ? shortDate(config.sessionDate) : 'Fecha por confirmar')} · ${escapeHTML(categoryLabel(category))}</p></header>
-        <div class="public-group-grid">${categoryGroups.map(group => `<article class="public-group-card"><h4 class="public-group-title">${escapeHTML(group.name)}</h4><table class="group-display-table"><thead><tr><th>No.</th><th>Equipo</th></tr></thead><tbody>${group.teams.map((team, index) => `<tr><td>${index + 1}</td><td><span class="group-table-team">${team.imageData ? `<img class="group-team-image" src="${escapeHTML(team.imageData)}" alt="" />` : ''}<span>${escapeHTML(team.name)}</span></span></td></tr>`).join('')}</tbody></table>${renderGroupStandings(group)}</article>`).join('')}</div>
+        <div class="public-group-grid">${categoryGroups.map(group => `<article class="public-group-card"><h4 class="public-group-title"><span>${escapeHTML(group.name)}</span><span class="group-match-count" title="Partidos programados en este grupo">${groupMatchCount(group)} PARTIDOS</span></h4><table class="group-display-table"><thead><tr><th>No.</th><th>Equipo</th></tr></thead><tbody>${group.teams.map((team, index) => `<tr><td>${index + 1}</td><td><span class="group-table-team">${team.imageData ? `<img class="group-team-image" src="${escapeHTML(team.imageData)}" alt="" />` : ''}<span>${escapeHTML(team.name)}</span></span></td></tr>`).join('')}</tbody></table>${renderGroupStandings(group)}</article>`).join('')}</div>
       </section>`;
     }).join('');
     renderPublicBrackets();
@@ -753,7 +755,7 @@
     }
     const optionList = groupNames.map(name => `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join('');
     const teamRows = items => items.map((item, index) => `<tr><td>${index + 1}</td><td><span class="group-table-team"><span class="group-team-initial">${escapeHTML(initials(item.teamName))}</span>${escapeHTML(item.teamName)}</span></td><td><select data-group-team="${escapeHTML(item.teamId)}" aria-label="Grupo de ${escapeHTML(item.teamName)}"><option value="">Seleccionar</option>${optionList}</select></td></tr>`).join('');
-    const tables = [...groups].map(([name, items]) => `<section class="admin-group-table-card"><h3>${escapeHTML(name)}</h3><table class="group-display-table admin-group-table"><thead><tr><th>No.</th><th>Equipo</th><th>Grupo</th></tr></thead><tbody>${teamRows(items) || '<tr><td colspan="3" class="empty-table-cell">Aún no hay equipos en este grupo.</td></tr>'}</tbody></table></section>`).join('');
+    const tables = [...groups].map(([name, items]) => `<section class="admin-group-table-card"><h3><span>${escapeHTML(name)}</span><span class="group-match-count" title="Partidos que se jugarán en este grupo">${items.length * (items.length - 1) / 2 * (data.tournamentSettings?.homeAndAway ? 2 : 1)} PARTIDOS</span></h3><table class="group-display-table admin-group-table"><thead><tr><th>No.</th><th>Equipo</th><th>Grupo</th></tr></thead><tbody>${teamRows(items) || '<tr><td colspan="3" class="empty-table-cell">Aún no hay equipos en este grupo.</td></tr>'}</tbody></table></section>`).join('');
     const unassignedTable = unassigned.length ? `<section class="admin-group-table-card unassigned-table"><h3>Por asignar</h3><table class="group-display-table admin-group-table"><thead><tr><th>No.</th><th>Equipo</th><th>Grupo</th></tr></thead><tbody>${teamRows(unassigned)}</tbody></table></section>` : '';
     container.innerHTML = participants.length ? `<div class="admin-group-tables">${tables}${unassignedTable}</div>` : '<p class="sidebar-intro">Elige los equipos participantes. Si la lista está vacía, agrégalos en la pestaña “Equipos”.</p>';
     for (const item of participants) {
@@ -1110,7 +1112,7 @@
     try {
       const response = await fetch('/api/admin/tournament', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, bracketSettings: { qualifiersPerGroup, rankingCriteria } })
+        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, scheduleMode: form.elements.scheduleMode.value, homeAndAway: form.elements.homeAndAway.checked, suddenDeath: Number(form.elements.suddenDeath.value), bracketSettings: { qualifiersPerGroup, rankingCriteria } })
       });
       if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo crear el torneo.'));
@@ -1552,7 +1554,7 @@
       if (form.get('teamA') === form.get('teamB')) { showToast('Elige dos equipos diferentes.'); return; }
       const setsCount = Number(form.get('setsCount') || 3);
       const pointsPerSet = Array.from({ length: setsCount }, (_, index) => Number(form.get(`pointsSet${index + 1}`)));
-      data.matches.push({ id: `m-${Date.now()}`, teamA: form.get('teamA'), teamB: form.get('teamB'), category: form.get('category'), court: String(form.get('court')).trim(), date: form.get('date'), time: form.get('time'), round: form.get('round'), durationMinutes: Number(form.get('durationMinutes')), setsCount, pointsPerSet, status: 'scheduled', statusOverride: false, sets: [] });
+      data.matches.push({ id: `m-${Date.now()}`, teamA: form.get('teamA'), teamB: form.get('teamB'), category: form.get('category'), court: String(form.get('court')).trim(), date: form.get('date'), time: form.get('time'), round: form.get('round'), durationMinutes: Number(form.get('durationMinutes')), setsCount, pointsPerSet, suddenDeath: Boolean(Number(form.get('suddenDeath'))), isWalkover: false, status: 'scheduled', statusOverride: false, sets: [] });
       event.target.reset();
       event.target.elements.time.value = '14:00';
       event.target.elements.date.value = data.tournamentSettings?.days?.[0] || '';

@@ -12,7 +12,7 @@ Aplicación web para administrar torneos de vóley. Al crear el torneo, el organ
 ## Preparar la base de datos
 
 1. En MySQL Workbench ejecuta `schema.mysql.sql` para crear la base `mega_weekend` y sus tablas.
-2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql` y `MIGRATION-CLASIFICACION-ETAPAS.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores.
+2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql`, `MIGRATION-CLASIFICACION-ETAPAS.sql` y `MIGRATION-PROGRAMACION-ARBITRAJE.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores.
 3. Crea un usuario de aplicación con permisos `SELECT`, `INSERT`, `UPDATE` y `DELETE` sobre `mega_weekend`.
 
 La base debe estar preparada antes de iniciar el servidor. Las claves de acceso se almacenan como hashes scrypt.
@@ -42,6 +42,12 @@ Abre `http://localhost:3000`. Entra como organizador y crea el torneo. El format
 ## Correo de seguridad y avisos
 
 El correo se envía mediante Resend. Crea una cuenta, verifica un dominio o remitente compatible y configura `RESEND_API_KEY` y `EMAIL_FROM` tanto en el entorno local como en Render. No pongas la clave dentro del código ni la subas a GitHub. Sin estas dos variables, la página indicará que el correo no está configurado y no permitirá confirmar cambios de cuenta. Los códigos duran 10 minutos y permiten cinco intentos. Los partidos envían un aviso al correo del organizador cuando pasan a finalizado.
+
+## Programación y mesa de árbitros
+
+Al crear el torneo, el organizador puede elegir programación corrida o por horario, activar ida y vuelta y definir si el último punto se juega a punto muerte. Al publicar los grupos se crean automáticamente los cruces de todos contra todos; la franja amarilla de cada tabla muestra la cantidad por grupo. La programación corrida asigna turnos consecutivos y la opción por horario deja los turnos listos para ajustar desde Partidos.
+
+El árbitro puede marcar un encuentro como W. Para revertir su último cambio de marcador debe solicitarlo; el organizador lo confirma o rechaza desde la pestaña Partidos. Los perfiles desactivados se pueden reactivar en Cuentas de árbitros.
 
 ## Tabla de posiciones
 

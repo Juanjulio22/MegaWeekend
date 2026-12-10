@@ -115,6 +115,7 @@ async function readTournamentData(connection = pool) {
   const [[tournament]] = await connection.execute(
     `SELECT name, setup_complete AS setupComplete, selected_branches AS branches,
             age_categories AS ageCategories, tournament_days AS days, sets_count AS setsCount,
+            schedule_mode AS scheduleMode, home_and_away AS homeAndAway, sudden_death AS suddenDeath,
             bracket_settings AS bracketSettings,
             points_set_1 AS pointsSet1, points_set_2 AS pointsSet2, points_set_3 AS pointsSet3,
             points_set_4 AS pointsSet4, points_set_5 AS pointsSet5
@@ -123,6 +124,7 @@ async function readTournamentData(connection = pool) {
   const tournamentSettings = {
     branches: jsonIds(tournament?.branches), ageCategories: jsonIds(tournament?.ageCategories),
     days: jsonIds(tournament?.days), setsCount: Number(tournament?.setsCount || 3),
+    scheduleMode: tournament?.scheduleMode || 'continuous', homeAndAway: Boolean(tournament?.homeAndAway), suddenDeath: Boolean(tournament?.suddenDeath),
     pointsPerSet: [Number(tournament?.pointsSet1 || 25), Number(tournament?.pointsSet2 || 25), Number(tournament?.pointsSet3 || 15), Number(tournament?.pointsSet4 || 25), Number(tournament?.pointsSet5 || 25)],
     bracketSettings: normalizeBracketSettings(tournament?.bracketSettings)
   };
@@ -137,7 +139,7 @@ async function readTournamentData(connection = pool) {
     `SELECT m.id, m.team_a_id AS teamA, m.team_b_id AS teamB, m.court,
             ta.category, DATE_FORMAT(m.scheduled_date, '%Y-%m-%d') AS matchDate,
             TIME_FORMAT(m.scheduled_time, '%H:%i') AS matchTime, m.status,
-            m.status_override AS statusOverride, m.round, m.duration_minutes AS durationMinutes,
+            m.status_override AS statusOverride, m.sudden_death AS suddenDeath, m.is_walkover AS isWalkover, m.round, m.duration_minutes AS durationMinutes,
             m.sets_count AS setsCount, m.points_set_1 AS pointsSet1, m.points_set_2 AS pointsSet2,
             m.points_set_3 AS pointsSet3, m.points_set_4 AS pointsSet4, m.points_set_5 AS pointsSet5
        FROM matches m
@@ -209,7 +211,7 @@ async function readTournamentData(connection = pool) {
     matches: matchRows.map(match => ({
       id: String(match.id), teamA: String(match.teamA), teamB: String(match.teamB),
       category: match.category, court: match.court, date: match.matchDate || '', time: match.matchTime,
-      status: match.status, statusOverride: Boolean(match.statusOverride), round: match.round,
+      status: match.status, statusOverride: Boolean(match.statusOverride), suddenDeath: Boolean(match.suddenDeath), isWalkover: Boolean(match.isWalkover), round: match.round,
       durationMinutes: Number(match.durationMinutes),
       setsCount: Number(match.setsCount || 3),
       pointsPerSet: [Number(match.pointsSet1), Number(match.pointsSet2), Number(match.pointsSet3), Number(match.pointsSet4 || 25), Number(match.pointsSet5 || 25)],
@@ -573,17 +575,17 @@ async function writeTournamentData(next) {
       const points = [25, 25, 15, 25, 25].map((fallback, index) => Number(match.pointsPerSet?.[index] ?? fallback));
       await connection.execute(
         `INSERT INTO matches (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time,
-           status, status_override, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3,
+           status, status_override, sudden_death, is_walkover, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3,
            points_set_4, points_set_5)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE team_a_id = VALUES(team_a_id), team_b_id = VALUES(team_b_id),
            court = VALUES(court), scheduled_date = VALUES(scheduled_date), scheduled_time = VALUES(scheduled_time),
-           status = VALUES(status), status_override = VALUES(status_override), round = VALUES(round),
+           status = VALUES(status), status_override = VALUES(status_override), sudden_death = VALUES(sudden_death), is_walkover = VALUES(is_walkover), round = VALUES(round),
            duration_minutes = VALUES(duration_minutes), sets_count = VALUES(sets_count),
            points_set_1 = VALUES(points_set_1), points_set_2 = VALUES(points_set_2), points_set_3 = VALUES(points_set_3),
            points_set_4 = VALUES(points_set_4), points_set_5 = VALUES(points_set_5)`,
         [match.id, TOURNAMENT_ID, match.teamA, match.teamB, match.court.trim(), match.date || null,
-          `${match.time}:00`, match.status, Boolean(match.statusOverride), match.round || 'group',
+          `${match.time}:00`, match.status, Boolean(match.statusOverride), Boolean(match.suddenDeath), Boolean(match.isWalkover), match.round || 'group',
           Number(match.durationMinutes || 120), Number(match.setsCount || 3), ...points]
       );
     }
@@ -914,13 +916,13 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
     const [matchRows] = await connection.execute(
       `SELECT id, status, sets_count AS setsCount,
               points_set_1 AS pointsSet1, points_set_2 AS pointsSet2, points_set_3 AS pointsSet3,
-              points_set_4 AS pointsSet4, points_set_5 AS pointsSet5
+              points_set_4 AS pointsSet4, points_set_5 AS pointsSet5, sudden_death AS suddenDeath
          FROM matches WHERE id = ? AND tournament_id = ? FOR UPDATE`,
       [matchId, TOURNAMENT_ID]
     );
     const match = matchRows[0];
     if (!match) { await connection.rollback(); transactionOpen = false; return { status: 404, error: 'No se encontró el partido.' }; }
-    if (match.status === 'final') { await connection.rollback(); transactionOpen = false; return { status: 409, error: 'El partido finalizó. El marcador ya está cerrado y no admite cambios.' }; }
+    if (match.status === 'final' && action !== 'undo') { await connection.rollback(); transactionOpen = false; return { status: 409, error: 'El partido finalizó. El marcador ya está cerrado y no admite cambios.' }; }
     if (action === 'undo') {
       const [eventRows] = await connection.execute(
         `SELECT e.id, e.set_number, e.scoring_side
@@ -978,7 +980,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
       const high = Math.max(manualScore.pointsA, manualScore.pointsB);
       const low = Math.min(manualScore.pointsA, manualScore.pointsB);
       const difference = high - low;
-      if (high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
+      if (!match.suddenDeath && high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
         await connection.rollback(); transactionOpen = false;
         return { status: 409, error: `Ese marcador no es válido: con objetivo de ${target}, el set habría terminado antes. Al superar el objetivo, solo continúa desde un desempate y se gana por 2.` };
       }
@@ -999,8 +1001,8 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
       if (current[0] > previous[0] && current[1] <= previous[1]) eventSide = 'A';
       else if (current[1] > previous[1] && current[0] <= previous[0]) eventSide = 'B';
       const target = Number(match[`pointsSet${setNumber}`] || (setNumber === 3 ? 15 : 25));
-      const setWonSide = current[0] >= target && current[0] - current[1] >= 2 ? 0
-        : current[1] >= target && current[1] - current[0] >= 2 ? 1 : -1;
+      const setWonSide = current[0] >= target && (match.suddenDeath || current[0] - current[1] >= 2) ? 0
+        : current[1] >= target && (match.suddenDeath || current[1] - current[0] >= 2) ? 1 : -1;
       if (setWonSide >= 0) {
         const previousSetWins = setRows.slice(0, -1).reduce((wins, row) => {
           const pointsA = Number(row.points_a), pointsB = Number(row.points_b);
@@ -1021,7 +1023,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
     } else {
       current[side]++;
       const target = Number(match[`pointsSet${setNumber}`] || (setNumber === 3 ? 15 : 25));
-      const setWon = current[side] >= target && current[side] - current[1 - side] >= 2;
+      const setWon = current[side] >= target && (match.suddenDeath || current[side] - current[1 - side] >= 2);
       if (setWon) {
         const previousSetWins = setRows.slice(0, -1).reduce((wins, row) => {
           const pointsA = Number(row.points_a), pointsB = Number(row.points_b);
@@ -1304,6 +1306,12 @@ async function publishGroupDraft(category) {
   if (!VALID_CATEGORIES.has(category)) return { status: 400, error: 'Selecciona una categoría válida para publicar.' };
   const [[activeBracket]] = await pool.execute('SELECT category FROM tournament_brackets WHERE tournament_id = ? AND category = ? LIMIT 1', [TOURNAMENT_ID, category]);
   if (activeBracket) return { status: 409, error: `Retira primero las llaves de ${category}; los grupos de otras categorías se pueden publicar sin cambiarlas.` };
+  const [[startedFixtures]] = await pool.execute(
+    `SELECT COUNT(*) AS total FROM matches m JOIN teams t ON t.id = m.team_a_id
+      WHERE m.tournament_id = ? AND m.id LIKE 'grp-%' AND m.round = 'group' AND t.category = ?
+        AND (m.status <> 'scheduled' OR m.is_walkover = TRUE)`, [TOURNAMENT_ID, category]
+  );
+  if (Number(startedFixtures.total) > 0) return { status: 409, error: 'No puedes volver a publicar grupos después de iniciar o marcar un partido W.' };
   const config = (await readGroupDraftConfigurations()).find(item => item.category === category);
   if (!config) return { status: 409, error: 'Configura la jornada y elige sus equipos antes de publicar.' };
   {
@@ -1337,6 +1345,52 @@ async function publishGroupDraft(category) {
          FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'draft' AND category = ?`,
       [TOURNAMENT_ID, category]
     );
+    await connection.execute(
+      `DELETE m FROM matches m
+        JOIN teams t ON t.id = m.team_a_id
+        LEFT JOIN match_sets s ON s.match_id = m.id
+       WHERE m.tournament_id = ? AND m.id LIKE 'grp-%' AND m.round = 'group' AND t.category = ?
+         AND m.status = 'scheduled' AND m.is_walkover = FALSE AND s.match_id IS NULL`,
+      [TOURNAMENT_ID, category]
+    );
+    const [publishedTeams] = await connection.execute(
+      `SELECT team_id AS teamId, group_name AS groupName FROM tournament_group_assignments
+        WHERE tournament_id = ? AND publication_state = 'published' AND category = ? ORDER BY group_name, team_id`,
+      [TOURNAMENT_ID, category]
+    );
+    const byGroup = new Map();
+    for (const row of publishedTeams) {
+      const members = byGroup.get(row.groupName) || [];
+      members.push(String(row.teamId));
+      byGroup.set(row.groupName, members);
+    }
+    const scheduledDays = data.tournamentSettings?.days || [];
+    const legs = data.tournamentSettings?.homeAndAway ? 2 : 1;
+    let fixtureIndex = 0;
+    for (const [groupName, members] of byGroup) {
+      for (let first = 0; first < members.length; first++) {
+        for (let second = first + 1; second < members.length; second++) {
+          for (let leg = 0; leg < legs; leg++) {
+            const home = leg === 0 ? members[first] : members[second];
+            const away = leg === 0 ? members[second] : members[first];
+            const id = `grp-${crypto.createHash('sha1').update(`${TOURNAMENT_ID}|${category}|${groupName}|${home}|${away}`).digest('hex').slice(0, 28)}`;
+            const dayIndex = data.tournamentSettings?.scheduleMode === 'continuous' ? Math.floor(fixtureIndex / 5) : 0;
+            const date = config.sessionDate || scheduledDays[Math.min(dayIndex, Math.max(0, scheduledDays.length - 1))] || null;
+            const slot = data.tournamentSettings?.scheduleMode === 'continuous' ? fixtureIndex % 5 : 0;
+            const time = `${String(8 + Math.floor(slot * 120 / 60)).padStart(2, '0')}:${String((slot * 120) % 60).padStart(2, '0')}:00`;
+            const targets = [25, 25, 15, 25, 25].map((fallback, index) => Number(config.pointsPerSet?.[index] || fallback));
+            await connection.execute(
+              `INSERT IGNORE INTO matches
+                (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time, status, status_override,
+                 sudden_death, is_walkover, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
+               VALUES (?, ?, ?, ?, 'Por asignar', ?, ?, 'scheduled', FALSE, ?, FALSE, 'group', 120, ?, ?, ?, ?, ?, ?)`,
+              [id, TOURNAMENT_ID, home, away, date, time, Boolean(data.tournamentSettings?.suddenDeath), config.setsCount, ...targets]
+            );
+            fixtureIndex++;
+          }
+        }
+      }
+    }
     await connection.commit();
     data = await readTournamentData();
     publish();
@@ -1366,6 +1420,9 @@ async function createTournament(body) {
   const setsCount = Number(body?.setsCount);
   const pointsPerSet = Array.isArray(body?.pointsPerSet) ? body.pointsPerSet.map(Number) : [];
   const bracketSettingsInput = body?.bracketSettings && typeof body.bracketSettings === 'object' ? body.bracketSettings : {};
+  const scheduleMode = ['continuous', 'by_time'].includes(body?.scheduleMode) ? body.scheduleMode : 'continuous';
+  const homeAndAway = Boolean(body?.homeAndAway);
+  const suddenDeath = Boolean(Number(body?.suddenDeath));
   const qualifiersPerGroup = bracketSettingsInput.qualifiersPerGroup === undefined ? 2 : Number(bracketSettingsInput.qualifiersPerGroup);
   const rankingCriteria = normalizeRankingCriteria(bracketSettingsInput.rankingCriteria);
   if (!name || name.length > 100) return { status: 400, error: 'Escribe un nombre de torneo de hasta 100 caracteres.' };
@@ -1389,10 +1446,10 @@ async function createTournament(body) {
     await connection.beginTransaction();
     await connection.execute(
       `UPDATE tournaments SET name = ?, slug = ?, setup_complete = TRUE,
-         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, sets_count = ?,
+         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, schedule_mode = ?, home_and_away = ?, sudden_death = ?, sets_count = ?,
          points_set_1 = ?, points_set_2 = ?, points_set_3 = ?, points_set_4 = ?, points_set_5 = ?, status = 'active'
        WHERE id = ?`,
-      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), setsCount, ...targets, TOURNAMENT_ID]
+      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), scheduleMode, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
     );
     await connection.commit();
     data = await readTournamentData();
@@ -1419,7 +1476,8 @@ async function resetTournament() {
     await connection.execute("DELETE FROM users WHERE role = 'referee' AND id NOT IN (SELECT referee_user_id FROM score_events)");
     await connection.execute(
       `UPDATE tournaments SET name = 'Torneo pendiente', slug = ?, description = NULL, setup_complete = FALSE,
-         selected_branches = NULL, age_categories = NULL, tournament_days = NULL, sets_count = 3,
+         selected_branches = NULL, age_categories = NULL, tournament_days = NULL, schedule_mode = 'continuous',
+         home_and_away = FALSE, sudden_death = FALSE, sets_count = 3,
          bracket_settings = JSON_OBJECT('qualifiersPerGroup', 2, 'rankingCriteria', JSON_ARRAY('performance', 'sets', 'points')),
          points_set_1 = 25, points_set_2 = 25, points_set_3 = 15, points_set_4 = 25, points_set_5 = 25,
          status = 'planned' WHERE id = ?`, [`torneo-pendiente-${TOURNAMENT_ID}`, TOURNAMENT_ID]
@@ -1724,11 +1782,42 @@ async function handleAPI(request, response, url) {
     if (!VALID_CATEGORIES.has(category)) return sendJSON(response, 400, { error: 'Selecciona una categoría válida.' });
     const [[activeBracket]] = await pool.execute('SELECT category FROM tournament_brackets WHERE tournament_id = ? AND category = ? LIMIT 1', [TOURNAMENT_ID, category]);
     if (activeBracket) return sendJSON(response, 409, { error: `Retira primero las llaves de ${category} para quitar sus grupos publicados.` });
+    const [[startedFixtures]] = await pool.execute(`SELECT COUNT(*) AS total FROM matches m JOIN teams t ON t.id = m.team_a_id WHERE m.tournament_id = ? AND m.id LIKE 'grp-%' AND t.category = ? AND (m.status <> 'scheduled' OR m.is_walkover = TRUE)`, [TOURNAMENT_ID, category]);
+    if (Number(startedFixtures.total) > 0) return sendJSON(response, 409, { error: 'No puedes retirar grupos después de iniciar o marcar un partido W.' });
+    await pool.execute(`DELETE m FROM matches m JOIN teams t ON t.id = m.team_a_id LEFT JOIN match_sets s ON s.match_id = m.id WHERE m.tournament_id = ? AND m.id LIKE 'grp-%' AND t.category = ? AND m.status = 'scheduled' AND m.is_walkover = FALSE AND s.match_id IS NULL`, [TOURNAMENT_ID, category]);
     await pool.execute("DELETE FROM tournament_group_assignments WHERE tournament_id = ? AND publication_state = 'published' AND category = ?", [TOURNAMENT_ID, category]);
     await pool.execute("DELETE FROM tournament_group_configurations WHERE tournament_id = ? AND publication_state = 'published' AND category = ?", [TOURNAMENT_ID, category]);
     data = await readTournamentData();
     publish();
     return sendJSON(response, 200, { data, assignments: await readGroupDraftAssignments() });
+  }
+  if (url.pathname === '/api/admin/score-undo-requests' && request.method === 'GET') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const [requests] = await pool.execute(
+      `SELECT r.id, r.match_id AS matchId, r.referee_user_id AS refereeId, u.display_name AS refereeName,
+              m.team_a_id AS teamA, m.team_b_id AS teamB, r.requested_at AS requestedAt
+         FROM score_undo_requests r
+         JOIN users u ON u.id = r.referee_user_id JOIN matches m ON m.id = r.match_id
+        WHERE r.tournament_id = ? AND r.status = 'pending' ORDER BY r.requested_at, r.id`, [TOURNAMENT_ID]
+    );
+    return sendJSON(response, 200, { requests: requests.map(item => ({ ...item, id: String(item.id), matchId: String(item.matchId), refereeId: String(item.refereeId) })) });
+  }
+  const undoDecision = url.pathname.match(/^\/api\/admin\/score-undo-requests\/(\d+)\/(approve|reject)$/);
+  if (undoDecision && request.method === 'POST') {
+    const session = requestSession(request);
+    if (!session || session.role !== 'admin') return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const [[requestRow]] = await pool.execute("SELECT id, match_id AS matchId, referee_user_id AS refereeId FROM score_undo_requests WHERE id = ? AND tournament_id = ? AND status = 'pending' LIMIT 1", [undoDecision[1], TOURNAMENT_ID]);
+    if (!requestRow) return sendJSON(response, 404, { error: 'La solicitud ya fue atendida o no existe.' });
+    if (undoDecision[2] === 'reject') {
+      await pool.execute("UPDATE score_undo_requests SET status = 'rejected', responded_at = CURRENT_TIMESTAMP, responded_by = ? WHERE id = ? AND status = 'pending'", [session.userId, requestRow.id]);
+      publish({ type: 'score-undo-response', matchId: String(requestRow.matchId), approved: false });
+      return sendJSON(response, 200, { ok: true });
+    }
+    const undo = await recordPoint(String(requestRow.matchId), null, requestRow.refereeId, 'undo');
+    if (undo.error) return sendJSON(response, undo.status, { error: undo.error });
+    await pool.execute("UPDATE score_undo_requests SET status = 'approved', responded_at = CURRENT_TIMESTAMP, responded_by = ? WHERE id = ? AND status = 'pending'", [session.userId, requestRow.id]);
+    publish({ type: 'score-undo-response', matchId: String(requestRow.matchId), approved: true });
+    return sendJSON(response, 200, { ok: true, data });
   }
   if (url.pathname === '/api/admin/referees' && request.method === 'GET') {
     if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
@@ -1868,6 +1957,14 @@ async function handleAPI(request, response, url) {
     for (const [token, session] of sessions) if (String(session.userId) === refereeMatch[1]) sessions.delete(token);
     return sendJSON(response, 200, { ok: true, id: refereeMatch[1] });
   }
+  const refereeActivation = url.pathname.match(/^\/api\/admin\/referees\/(\d+)$/);
+  if (refereeActivation && request.method === 'POST') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    if (!data.setupComplete) return sendJSON(response, 409, { error: 'Primero crea el torneo.' });
+    const [result] = await pool.execute("UPDATE users SET is_active = TRUE WHERE id = ? AND role = 'referee' AND is_active = FALSE", [refereeActivation[1]]);
+    if (!result.affectedRows) return sendJSON(response, 404, { error: 'No se encontró un árbitro desactivado con ese ID.' });
+    return sendJSON(response, 200, { ok: true, id: refereeActivation[1] });
+  }
   if (url.pathname === '/api/me' && request.method === 'GET') {
     const session = requestSession(request);
     if (session?.role === 'referee' && !data.setupComplete) {
@@ -1977,6 +2074,16 @@ async function handleAPI(request, response, url) {
     await writeTournamentData(candidate);
     return sendJSON(response, 200, data);
   }
+  if (url.pathname === '/api/score/undo-request' && request.method === 'POST') {
+    if (!requireRole(request, ['referee'])) return sendJSON(response, 403, { error: 'Solo una sesión de árbitro puede solicitar revertir un cambio.' });
+    const session = requestSession(request), body = await readJSON(request), matchId = String(body.matchId || '');
+    if (!data.matches.some(match => String(match.id) === matchId && match.undoAvailable)) return sendJSON(response, 409, { error: 'No hay un cambio reciente para solicitar.' });
+    const [[pending]] = await pool.execute("SELECT id FROM score_undo_requests WHERE tournament_id = ? AND match_id = ? AND status = 'pending' LIMIT 1", [TOURNAMENT_ID, matchId]);
+    if (pending) return sendJSON(response, 409, { error: 'Ya hay una solicitud pendiente para este partido.' });
+    await pool.execute("INSERT INTO score_undo_requests (tournament_id, match_id, referee_user_id) VALUES (?, ?, ?)", [TOURNAMENT_ID, matchId, session.userId]);
+    publish({ type: 'score-undo-request', matchId });
+    return sendJSON(response, 200, { ok: true });
+  }
   if (url.pathname === '/api/score' && request.method === 'POST') {
     if (!requireRole(request, ['referee'])) return sendJSON(response, 403, { error: 'Solo una sesión de árbitro puede cambiar el marcador.' });
     if (!data.setupComplete) return sendJSON(response, 409, { error: 'No hay un torneo activo para registrar puntos.' });
@@ -1988,6 +2095,14 @@ async function handleAPI(request, response, url) {
     }
     scoreRequestsInProgress.add(matchId);
     try {
+      if (body.action === 'walkover') {
+        const [[match]] = await pool.execute('SELECT id FROM matches WHERE id = ? AND tournament_id = ? LIMIT 1', [matchId, TOURNAMENT_ID]);
+        if (!match) return sendJSON(response, 404, { error: 'No se encontró el partido.' });
+        await pool.execute('UPDATE matches SET is_walkover = NOT is_walkover WHERE id = ? AND tournament_id = ?', [matchId, TOURNAMENT_ID]);
+        data = await readTournamentData();
+        publish();
+        return sendJSON(response, 200, { data });
+      }
       await refreshAutomaticMatchStatus(matchId);
       const result = await recordPoint(matchId, body.side, session.userId, body.action || 'add', { pointsA: body.pointsA, pointsB: body.pointsB });
       if (result.error) return sendJSON(response, result.status, { error: result.error });

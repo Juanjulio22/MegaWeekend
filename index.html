@@ -135,6 +135,7 @@
             </div></fieldset>
             <fieldset class="setup-choice-group"><legend>Días del torneo</legend><div class="setup-date-row"><label for="tournament-day-input">Agregar fecha<input id="tournament-day-input" type="date" /></label><button id="add-tournament-day" class="button button-ghost" type="button">Agregar día</button></div><div id="tournament-day-list" class="tournament-day-list"></div></fieldset>
             <div class="setup-format-row"><label>Formato de partidos<select name="setsCount"><option value="1">1 set</option><option value="3" selected>Al mejor de 3 sets</option><option value="5">Al mejor de 5 sets</option></select></label></div>
+            <div class="setup-format-row"><label>Programación<select name="scheduleMode"><option value="continuous" selected>Programación corrida</option><option value="by_time">Por horario</option></select></label><label class="setup-inline-check"><input type="checkbox" name="homeAndAway" value="true" /> Ida y vuelta</label><label>Último punto<select name="suddenDeath"><option value="0" selected>Ventaja de 2 puntos</option><option value="1">Punto muerte, sin alargue</option></select></label></div>
             <div id="setup-set-targets" class="set-config-fields setup-set-targets"></div>
             <p class="form-hint">El formato de marcador admite 1, 3 o 5 sets para conservar las reglas actuales de desempate.</p>
             <fieldset class="setup-choice-group ranking-settings">
@@ -161,6 +162,7 @@
           <button class="admin-tab" data-admin-tab="account">Cuenta del organizador</button>
         </div>
         <section id="admin-schedule" class="admin-view">
+          <div class="panel undo-requests-panel"><div class="panel-heading"><div><p class="eyebrow">CONFIRMACIONES</p><h2>Solicitudes para deshacer cambios</h2><p class="sidebar-intro">El árbitro puede pedir revertir su último cambio; confirma aquí antes de aplicarlo.</p></div><button id="refresh-undo-requests" class="button button-ghost" type="button">Actualizar</button></div><div id="undo-request-list"></div></div>
           <div class="admin-columns">
             <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">JORNADA</p><h2>Partidos programados</h2></div><label class="schedule-category-filter">Categoría<select id="admin-schedule-category"><option value="all">Todas</option></select></label></div><div id="admin-match-list" class="admin-match-list"></div></div>
             <form id="add-match-form" class="panel add-form">
@@ -174,6 +176,7 @@
               <label>Hora<input name="time" type="time" required value="14:00" /></label>
               <label>Duración estimada (minutos)<input name="durationMinutes" type="number" min="15" max="600" value="120" required /></label>
               <label>Formato<select name="setsCount"><option value="1">Un set</option><option value="3" selected>Al mejor de 3 sets</option><option value="5">Al mejor de 5 sets</option></select></label>
+              <label>Último punto<select name="suddenDeath"><option value="0">Ventaja de 2 puntos</option><option value="1">Punto muerte, sin alargue</option></select></label>
               <div id="match-set-targets" class="set-config-fields"></div>
               <p class="form-hint">Según la hora de Colombia, pasa a «En vivo» al comenzar y a «Finalizado» al cumplirse la duración estimada. Puedes cambiar el estado manualmente desde la programación.</p>
               <button class="button button-primary form-submit" type="submit">+ Agregar a la jornada</button>

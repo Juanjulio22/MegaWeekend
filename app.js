@@ -189,7 +189,7 @@
     const liveScore = match.status === 'live' && current;
     const setLabels = match.status === 'live' ? `<span class="match-status live">${statusText(match.status)}</span><span>SET ${match.sets.length}</span>` : `<span class="match-status ${match.status === 'final' ? 'final' : ''}">${statusText(match.status)}</span>`;
     return `<article class="match-card ${escapeHTML(match.status)}">
-      <div class="match-meta"><div class="match-meta-left"><span class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</span><span class="round-tag">${roundLabel(match.round)}</span>${setLabels}</div><span>${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)}</span></div>
+      <div class="match-meta"><div class="match-meta-left"><span class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</span><span class="round-tag">${roundLabel(match.round)}</span>${setLabels}</div><span>${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)}</span>${match.isWalkover ? '<b class="walkover-tag">W</b>' : ''}</div>
       ${liveScore ? `<div class="card-current-score"><span>${current[0]}</span><span>${current[1]}</span><small>SET ${match.sets.length}</small></div>` : match.status === 'scheduled' ? `<div class="card-upcoming">VS</div>` : ''}
       <div class="match-teams">
         <div class="team-line">${teamBadge(match.teamA)}<span class="team-name ${finalWinner === 0 ? 'winner' : ''}">${escapeHTML(a)}</span></div><span class="team-set-count ${finalWinner === 0 ? 'winner' : ''}">${wins[0]}</span>
@@ -197,7 +197,7 @@
         ${renderSetChips(match)}
       </div>
       ${!match.sets.length ? '<div class="card-score-spacer"></div>' : ''}
-      <div class="match-bottom"><span class="court-name">⌖ &nbsp;${escapeHTML(match.court)}</span><span>${match.status === 'final' ? 'RESULTADO' : match.status === 'live' ? 'PUNTO A PUNTO' : 'PROGRAMADO'}</span></div>
+      <div class="match-bottom"><span class="court-name">⌖ &nbsp;${escapeHTML(match.court)}</span><span>${match.isWalkover ? 'W · WALKOVER' : match.status === 'final' ? 'RESULTADO' : match.status === 'live' ? 'PUNTO A PUNTO' : 'PROGRAMADO'}</span></div>
     </article>`;
   }
 
@@ -264,6 +264,8 @@
     }
     return [...rows.values()].sort((a, b) => compareStandingsRows(a, b, rankingCriteriaForCategory(group.category)));
   }
+
+  function groupMatchCount(group) { const n = group.teams.length; return n * (n - 1) / 2 * (data.tournamentSettings?.homeAndAway ? 2 : 1); }
 
   function renderGroupStandings(group) {
     const coefficient = (won, lost, played) => !played ? '—' : lost === 0 ? '∞' : (won / lost).toFixed(3);
@@ -476,7 +478,7 @@
       return `<section class="published-session">
         <header class="published-session-heading"><p class="eyebrow">${escapeHTML(config.tournamentName || data.tournamentName || 'TorneoEnVivo')}</p>
           <h3>${escapeHTML(config.sessionName || 'Grupos del torneo')}</h3><p>${escapeHTML(config.sessionDate ? shortDate(config.sessionDate) : 'Fecha por confirmar')} · ${escapeHTML(categoryLabel(category))}</p></header>
-        <div class="public-group-grid">${categoryGroups.map(group => `<article class="public-group-card"><h4 class="public-group-title">${escapeHTML(group.name)}</h4><table class="group-display-table"><thead><tr><th>No.</th><th>Equipo</th></tr></thead><tbody>${group.teams.map((team, index) => `<tr><td>${index + 1}</td><td><span class="group-table-team">${team.imageData ? `<img class="group-team-image" src="${escapeHTML(team.imageData)}" alt="" />` : ''}<span>${escapeHTML(team.name)}</span></span></td></tr>`).join('')}</tbody></table>${renderGroupStandings(group)}</article>`).join('')}</div>
+        <div class="public-group-grid">${categoryGroups.map(group => `<article class="public-group-card"><h4 class="public-group-title"><span>${escapeHTML(group.name)}</span><span class="group-match-count" title="Partidos programados en este grupo">${groupMatchCount(group)} PARTIDOS</span></h4><table class="group-display-table"><thead><tr><th>No.</th><th>Equipo</th></tr></thead><tbody>${group.teams.map((team, index) => `<tr><td>${index + 1}</td><td><span class="group-table-team">${team.imageData ? `<img class="group-team-image" src="${escapeHTML(team.imageData)}" alt="" />` : ''}<span>${escapeHTML(team.name)}</span></span></td></tr>`).join('')}</tbody></table>${renderGroupStandings(group)}</article>`).join('')}</div>
       </section>`;
     }).join('');
     renderPublicBrackets();
@@ -517,7 +519,7 @@
     const wins = setWins(match);
     const canScore = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
     const canCorrect = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
-    const canUndo = canCorrect && match.undoAvailable;
+    const canUndo = authRole === 'referee' && !scoreUpdateBusy && match.undoAvailable;
     const winner = match.status === 'final' && wins[0] !== wins[1] ? (wins[0] > wins[1] ? 0 : 1) : -1;
     $('#ref-scoreboard').innerHTML = `<div class="ref-score-wrap">
       <div class="ref-match-info"><span class="ref-live-label">${statusText(match.status)}</span><span>${escapeHTML(match.court)} &nbsp;·&nbsp; ${escapeHTML(shortDate(match.date))} ${escapeHTML(match.time)}</span></div>
@@ -535,10 +537,11 @@
         <button class="score-action score-subtract" data-score="1" data-score-action="subtract" ${canCorrect && current[1] > 0 ? '' : 'disabled'}><strong>Quitar a ${escapeHTML(b)}</strong><span>−</span></button>
       </div>
       <button class="score-undo" data-score-action="undo" ${canUndo ? '' : 'disabled'}>↶ Deshacer el último cambio</button>
+      <button class="button button-ghost walkover-toggle" data-score-action="walkover">${match.isWalkover ? 'Quitar marca W' : 'Marcar W · Walkover'}</button>
       ${authRole === 'referee' ? `<details class="manual-score-entry">
         <summary>Ingresar marcador escribiendo</summary>
         <form id="manual-score-form" class="manual-score-form">
-          <p class="form-hint">Segunda opción rápida: escribe el marcador del set actual. Esto reemplaza los puntos de este set. Objetivo: ${currentSetTarget}; si se supera, el set debe llegar a un desempate y terminar con 2 puntos de ventaja.</p>
+          <p class="form-hint">Segunda opción rápida: escribe el marcador del set actual. Esto reemplaza los puntos de este set. Objetivo: ${currentSetTarget}; ${match.suddenDeath ? 'con punto muerte, el set termina al alcanzar el objetivo.' : 'si se supera, el set debe llegar a un desempate y terminar con 2 puntos de ventaja.'}</p>
           <div class="manual-score-fields">
             <label> ${escapeHTML(a)} <input name="pointsA" type="number" min="0" max="999" step="1" inputmode="numeric" value="${current[0]}" required ${canScore ? '' : 'disabled'} /></label>
             <span>–</span>
@@ -600,7 +603,7 @@
         <label class="compact-field">ETAPA<select data-field="round">${[['group','Fase de grupos'],['play_in','Ronda preliminar'],['round_of_32','Dieciseisavos'],['round_of_16','Octavos'],['quarterfinal','Cuartos'],['semifinal','Semifinal'],['third_place','Tercer puesto'],['final','Final']].map(([value,label]) => `<option value="${value}" ${match.round === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
         <label class="compact-field">ESTADO<select data-field="status"><option value="auto" ${match.statusOverride ? '' : 'selected'}>Automático</option><option value="scheduled" ${match.statusOverride && match.status === 'scheduled' ? 'selected' : ''}>Próximo</option><option value="live" ${match.statusOverride && match.status === 'live' ? 'selected' : ''}>En vivo</option><option value="final" ${match.statusOverride && match.status === 'final' ? 'selected' : ''}>Finalizado</option></select></label>
       </div>
-      <details class="match-config"><summary>Duración y formato de juego</summary><div class="match-config-fields"><label class="compact-field">DURACIÓN (MIN)<input data-field="durationMinutes" type="number" min="15" max="600" value="${Number(match.durationMinutes || 120)}" /></label><label class="compact-field">CANTIDAD DE SETS<select data-field="setsCount">${[1,3,5].map(count => `<option value="${count}" ${Number(match.setsCount || 3) === count ? 'selected' : ''}>${count === 1 ? '1 set' : `Al mejor de ${count}`}</option>`).join('')}</select></label>${Array.from({ length: Number(match.setsCount || 3) }, (_, index) => `<label class="compact-field">PUNTOS SET ${index + 1}<input data-field="pointsSet${index + 1}" type="number" min="1" max="97" value="${Number(match.pointsPerSet?.[index] ?? [25,25,15,25,25][index])}" /></label>`).join('')}</div></details>
+      <details class="match-config"><summary>Duración y formato de juego</summary><div class="match-config-fields"><label class="compact-field">ÚLTIMO PUNTO<select data-field="suddenDeath"><option value="0" ${match.suddenDeath ? '' : 'selected'}>Ventaja 2</option><option value="1" ${match.suddenDeath ? 'selected' : ''}>Punto muerte</option></select></label><label class="compact-field">DURACIÓN (MIN)<input data-field="durationMinutes" type="number" min="15" max="600" value="${Number(match.durationMinutes || 120)}" /></label><label class="compact-field">CANTIDAD DE SETS<select data-field="setsCount">${[1,3,5].map(count => `<option value="${count}" ${Number(match.setsCount || 3) === count ? 'selected' : ''}>${count === 1 ? '1 set' : `Al mejor de ${count}`}</option>`).join('')}</select></label>${Array.from({ length: Number(match.setsCount || 3) }, (_, index) => `<label class="compact-field">PUNTOS SET ${index + 1}<input data-field="pointsSet${index + 1}" type="number" min="1" max="97" value="${Number(match.pointsPerSet?.[index] ?? [25,25,15,25,25][index])}" /></label>`).join('')}</div></details>
     </div>`;
   }
 
@@ -753,7 +756,7 @@
     }
     const optionList = groupNames.map(name => `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join('');
     const teamRows = items => items.map((item, index) => `<tr><td>${index + 1}</td><td><span class="group-table-team"><span class="group-team-initial">${escapeHTML(initials(item.teamName))}</span>${escapeHTML(item.teamName)}</span></td><td><select data-group-team="${escapeHTML(item.teamId)}" aria-label="Grupo de ${escapeHTML(item.teamName)}"><option value="">Seleccionar</option>${optionList}</select></td></tr>`).join('');
-    const tables = [...groups].map(([name, items]) => `<section class="admin-group-table-card"><h3>${escapeHTML(name)}</h3><table class="group-display-table admin-group-table"><thead><tr><th>No.</th><th>Equipo</th><th>Grupo</th></tr></thead><tbody>${teamRows(items) || '<tr><td colspan="3" class="empty-table-cell">Aún no hay equipos en este grupo.</td></tr>'}</tbody></table></section>`).join('');
+    const tables = [...groups].map(([name, items]) => `<section class="admin-group-table-card"><h3><span>${escapeHTML(name)}</span><span class="group-match-count" title="Partidos que se jugarán en este grupo">${items.length * (items.length - 1) / 2 * (data.tournamentSettings?.homeAndAway ? 2 : 1)} PARTIDOS</span></h3><table class="group-display-table admin-group-table"><thead><tr><th>No.</th><th>Equipo</th><th>Grupo</th></tr></thead><tbody>${teamRows(items) || '<tr><td colspan="3" class="empty-table-cell">Aún no hay equipos en este grupo.</td></tr>'}</tbody></table></section>`).join('');
     const unassignedTable = unassigned.length ? `<section class="admin-group-table-card unassigned-table"><h3>Por asignar</h3><table class="group-display-table admin-group-table"><thead><tr><th>No.</th><th>Equipo</th><th>Grupo</th></tr></thead><tbody>${teamRows(unassigned)}</tbody></table></section>` : '';
     container.innerHTML = participants.length ? `<div class="admin-group-tables">${tables}${unassignedTable}</div>` : '<p class="sidebar-intro">Elige los equipos participantes. Si la lista está vacía, agrégalos en la pestaña “Equipos”.</p>';
     for (const item of participants) {
@@ -768,7 +771,7 @@
   function renderAdminReferees() {
     const container = $('#admin-referee-list');
     if (!container) return;
-    container.innerHTML = adminReferees.length ? `<div class="referee-admin-table"><div class="referee-admin-head"><span>ID</span><span>ÁRBITRO</span><span>CORREO</span><span>ESTADO</span><span>ACCIÓN</span></div>${adminReferees.map(referee => `<div class="referee-admin-row"><strong>${escapeHTML(referee.id)}</strong><span>${escapeHTML(referee.name)}</span><span>${escapeHTML(referee.email)}</span><span>${referee.isActive ? 'Activo' : 'Desactivado'}${referee.scoreEvents ? ` · ${referee.scoreEvents} eventos de marcador` : ''}</span>${referee.isActive ? `<button class="button button-danger" data-deactivate-referee="${escapeHTML(referee.id)}">Desactivar</button>` : '<span class="quiet-tag">SIN ACCESO</span>'}</div>`).join('')}</div>` : '<p class="sidebar-intro">Aún no hay perfiles de árbitros registrados.</p>';
+    container.innerHTML = adminReferees.length ? `<div class="referee-admin-table"><div class="referee-admin-head"><span>ID</span><span>ÁRBITRO</span><span>CORREO</span><span>ESTADO</span><span>ACCIÓN</span></div>${adminReferees.map(referee => `<div class="referee-admin-row"><strong>${escapeHTML(referee.id)}</strong><span>${escapeHTML(referee.name)}</span><span>${escapeHTML(referee.email)}</span><span>${referee.isActive ? 'Activo' : 'Desactivado'}${referee.scoreEvents ? ` · ${referee.scoreEvents} eventos de marcador` : ''}</span>${referee.isActive ? `<button class="button button-danger" data-deactivate-referee="${escapeHTML(referee.id)}">Desactivar</button>` : `<button class="button button-ghost" data-reactivate-referee="${escapeHTML(referee.id)}">Reactivar</button>`}</div>`).join('')}</div>` : '<p class="sidebar-intro">Aún no hay perfiles de árbitros registrados.</p>';
   }
 
   async function loadAdminGroups(category = selectedGroupCategory()) {
@@ -838,6 +841,18 @@
     adminGroupAssignments = (await response.json()).assignments || [];
     renderAdminGroups();
     if (showMessage) showToast('Jornada y distribución guardadas como borrador.');
+  }
+
+  async function loadUndoRequests() {
+    const container = $('#undo-request-list');
+    if (!container || authRole !== 'admin') return;
+    try {
+      const response = await fetch('/api/admin/score-undo-requests', { credentials: 'same-origin', cache: 'no-store' });
+      if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudieron cargar las solicitudes.'));
+      const requests = (await response.json()).requests || [];
+      container.innerHTML = requests.length ? requests.map(item => `<article class="undo-request-row"><div><strong>${escapeHTML(item.refereeName)}</strong><p>${escapeHTML(teamName(item.teamA))} vs ${escapeHTML(teamName(item.teamB))}</p></div><div class="undo-request-actions"><button class="button button-primary" data-undo-decision="approve" data-undo-request="${escapeHTML(item.id)}">Confirmar y deshacer</button><button class="button button-ghost" data-undo-decision="reject" data-undo-request="${escapeHTML(item.id)}">Rechazar</button></div></article>`).join('') : '<p class="sidebar-intro">No hay solicitudes pendientes.</p>';
+    } catch (error) { container.innerHTML = `<p class="form-hint">${escapeHTML(error.message)}</p>`; }
   }
 
   async function loadAdminReferees() {
@@ -946,6 +961,7 @@
     if (!form) return;
     const settings = data.tournamentSettings || {};
     form.elements.setsCount.value = String(settings.setsCount || 3);
+    form.elements.suddenDeath.value = settings.suddenDeath ? '1' : '0';
     $('#match-set-targets').innerHTML = pointFieldsMarkup(form.elements.setsCount.value, settings.pointsPerSet || [25, 25, 15, 25, 25], '');
   }
 
@@ -999,7 +1015,7 @@
       authName = user.name || '';
       renderAll();
       setView(role);
-      if (role === 'admin' && data.setupComplete) await loadAdminGroups();
+      if (role === 'admin' && data.setupComplete) { await loadAdminGroups(); await loadUndoRequests(); }
       showToast(role === 'admin' ? 'Panel del organizador listo para probar.' : 'Panel del árbitro listo para probar.');
     } catch (error) { showToast(error.message || 'No se pudo iniciar el modo de pruebas.'); }
   }
@@ -1110,7 +1126,7 @@
     try {
       const response = await fetch('/api/admin/tournament', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, bracketSettings: { qualifiersPerGroup, rankingCriteria } })
+        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, scheduleMode: form.elements.scheduleMode.value, homeAndAway: form.elements.homeAndAway.checked, suddenDeath: Number(form.elements.suddenDeath.value), bracketSettings: { qualifiersPerGroup, rankingCriteria } })
       });
       if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo crear el torneo.'));
@@ -1160,13 +1176,14 @@
     scoreUpdateBusy = true;
     $$('#ref-scoreboard [data-score-action], #manual-score-form button, #manual-score-form input').forEach(control => { control.disabled = true; });
     try {
-      const response = await fetch('/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ matchId, side, action }) });
+      const response = await fetch(action === 'undo' ? '/api/score/undo-request' : '/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(action === 'undo' ? { matchId } : { matchId, side, action }) });
       if (response.status === 401 || response.status === 403) { sessionExpired('referee'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo actualizar el marcador.'));
       const scoreResult = await response.json();
+      if (action === 'undo') { showToast('Solicitud enviada al organizador para confirmación.'); return; }
       if (!applyScoreUpdate(scoreResult)) { await refreshData(); return; }
       renderAll();
-      showToast(action === 'undo' ? 'Se deshizo el último cambio.' : action === 'subtract' ? 'Punto quitado.' : 'Punto agregado.');
+      showToast(action === 'undo' ? 'Se deshizo el último cambio.' : action === 'subtract' ? 'Punto quitado.' : action === 'walkover' ? 'Marca W actualizada.' : 'Punto agregado.');
     } catch (error) {
       showToast(error.message || 'No hay conexión con el servidor.');
     } finally {
@@ -1188,7 +1205,7 @@
     const setNumber = Math.max(1, match.sets.length);
     const target = Number((match.pointsPerSet || [25, 25, 15, 25, 25])[setNumber - 1] || (setNumber === 3 ? 15 : 25));
     const high = Math.max(pointsA, pointsB), low = Math.min(pointsA, pointsB), difference = high - low;
-    if (high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
+    if (!match.suddenDeath && high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
       showToast(`Ese marcador no es válido: con objetivo de ${target}, el set habría terminado antes. Al superar el objetivo, solo continúa desde un desempate y se gana por 2.`);
       return;
     }
@@ -1230,7 +1247,7 @@
       closeAuth();
       renderAll();
       setView(requestedView || 'public');
-      if (authRole === 'admin' && data.setupComplete) await loadAdminGroups();
+      if (authRole === 'admin' && data.setupComplete) { await loadAdminGroups(); await loadUndoRequests(); }
       showToast(register ? 'Cuenta de árbitro creada. ¡Bienvenido!' : authRole === 'admin' ? 'Sesión de organizador iniciada.' : 'Sesión de árbitro iniciada.');
     } catch (error) {
       $('#auth-error').textContent = error instanceof TypeError ? 'No hay conexión con el servidor.' : error.message;
@@ -1333,6 +1350,7 @@
       if (adminTab.dataset.adminTab === 'brackets') loadAdminBrackets();
       if (adminTab.dataset.adminTab === 'referees') loadAdminReferees();
       if (adminTab.dataset.adminTab === 'account') loadOrganizerAccount();
+      if (adminTab.dataset.adminTab === 'schedule') loadUndoRequests();
       return;
     }
     if (event.target.closest('#save-groups-draft')) {
@@ -1370,6 +1388,19 @@
       return;
     }
     if (event.target.closest('#refresh-referees')) { loadAdminReferees(); return; }
+    if (event.target.closest('#refresh-undo-requests')) { loadUndoRequests(); return; }
+    const undoDecision = event.target.closest('[data-undo-decision]');
+    if (undoDecision) {
+      const requestId = undoDecision.dataset.undoRequest, decision = undoDecision.dataset.undoDecision;
+      undoDecision.disabled = true;
+      fetch(`/api/admin/score-undo-requests/${encodeURIComponent(requestId)}/${decision}`, { method: 'POST', credentials: 'same-origin' }).then(async response => {
+        if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+        if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo atender la solicitud.'));
+        const result = await response.json(); if (result.data) data = result.data;
+        renderAll(); await loadUndoRequests(); showToast(decision === 'approve' ? 'Cambio revertido con autorización.' : 'Solicitud rechazada.');
+      }).catch(error => { showToast(error.message); loadUndoRequests(); });
+      return;
+    }
     const deactivateReferee = event.target.closest('[data-deactivate-referee]');
     if (deactivateReferee) {
       const referee = adminReferees.find(item => item.id === deactivateReferee.dataset.deactivateReferee);
@@ -1379,6 +1410,15 @@
         if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo desactivar el perfil.'));
         await loadAdminReferees();
         showToast(`Árbitro ID ${referee.id} desactivado.`);
+      }).catch(error => showToast(error.message));
+      return;
+    }
+    const reactivateReferee = event.target.closest('[data-reactivate-referee]');
+    if (reactivateReferee) {
+      fetch(`/api/admin/referees/${encodeURIComponent(reactivateReferee.dataset.reactivateReferee)}`, { method: 'POST', credentials: 'same-origin' }).then(async response => {
+        if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+        if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo reactivar el perfil.'));
+        await loadAdminReferees(); showToast('Perfil de árbitro reactivado.');
       }).catch(error => showToast(error.message));
       return;
     }
@@ -1495,6 +1535,7 @@
       match.pointsPerSet = match.pointsPerSet || [25, 25, 15, 25, 25];
       match.pointsPerSet[index] = Number(field.value);
     } else if (field.dataset.field === 'durationMinutes') match.durationMinutes = Number(field.value);
+    else if (field.dataset.field === 'suddenDeath') match.suddenDeath = field.value === '1';
     else match[field.dataset.field] = field.value;
     saveData('Programación actualizada.');
   });
@@ -1552,7 +1593,7 @@
       if (form.get('teamA') === form.get('teamB')) { showToast('Elige dos equipos diferentes.'); return; }
       const setsCount = Number(form.get('setsCount') || 3);
       const pointsPerSet = Array.from({ length: setsCount }, (_, index) => Number(form.get(`pointsSet${index + 1}`)));
-      data.matches.push({ id: `m-${Date.now()}`, teamA: form.get('teamA'), teamB: form.get('teamB'), category: form.get('category'), court: String(form.get('court')).trim(), date: form.get('date'), time: form.get('time'), round: form.get('round'), durationMinutes: Number(form.get('durationMinutes')), setsCount, pointsPerSet, status: 'scheduled', statusOverride: false, sets: [] });
+      data.matches.push({ id: `m-${Date.now()}`, teamA: form.get('teamA'), teamB: form.get('teamB'), category: form.get('category'), court: String(form.get('court')).trim(), date: form.get('date'), time: form.get('time'), round: form.get('round'), durationMinutes: Number(form.get('durationMinutes')), setsCount, pointsPerSet, suddenDeath: Boolean(Number(form.get('suddenDeath'))), isWalkover: false, status: 'scheduled', statusOverride: false, sets: [] });
       event.target.reset();
       event.target.elements.time.value = '14:00';
       event.target.elements.date.value = data.tournamentSettings?.days?.[0] || '';
@@ -1592,12 +1633,14 @@
       apiMode = true;
       const session = await fetch('/api/me', { credentials: 'same-origin' });
       if (session.ok) { const me = await session.json(); authRole = me.role; authName = me.name || ''; }
-      if (authRole === 'admin' && data.setupComplete) await loadAdminGroups();
+      if (authRole === 'admin' && data.setupComplete) { await loadAdminGroups(); await loadUndoRequests(); }
       if ('EventSource' in window) {
         const events = new EventSource('/api/events');
         events.onmessage = event => {
           try {
             const update = JSON.parse(event.data);
+            if (update.type === 'score-undo-request' && authRole === 'admin') { loadUndoRequests(); return; }
+            if (update.type === 'score-undo-response' && authRole === 'referee') { showToast(update.approved ? 'El organizador autorizó deshacer el cambio.' : 'El organizador rechazó la solicitud de reversión.'); return; }
             if (update.type === 'score' && update.scoreUpdate) {
               if (applyScoreUpdate(update)) renderAll();
               else refreshData();

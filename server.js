@@ -115,6 +115,7 @@ async function readTournamentData(connection = pool) {
   const [[tournament]] = await connection.execute(
     `SELECT name, setup_complete AS setupComplete, selected_branches AS branches,
             age_categories AS ageCategories, tournament_days AS days, sets_count AS setsCount,
+            schedule_mode AS scheduleMode, home_and_away AS homeAndAway, sudden_death AS suddenDeath,
             bracket_settings AS bracketSettings,
             points_set_1 AS pointsSet1, points_set_2 AS pointsSet2, points_set_3 AS pointsSet3,
             points_set_4 AS pointsSet4, points_set_5 AS pointsSet5
@@ -123,6 +124,7 @@ async function readTournamentData(connection = pool) {
   const tournamentSettings = {
     branches: jsonIds(tournament?.branches), ageCategories: jsonIds(tournament?.ageCategories),
     days: jsonIds(tournament?.days), setsCount: Number(tournament?.setsCount || 3),
+    scheduleMode: tournament?.scheduleMode || 'continuous', homeAndAway: Boolean(tournament?.homeAndAway), suddenDeath: Boolean(tournament?.suddenDeath),
     pointsPerSet: [Number(tournament?.pointsSet1 || 25), Number(tournament?.pointsSet2 || 25), Number(tournament?.pointsSet3 || 15), Number(tournament?.pointsSet4 || 25), Number(tournament?.pointsSet5 || 25)],
     bracketSettings: normalizeBracketSettings(tournament?.bracketSettings)
   };
@@ -137,7 +139,7 @@ async function readTournamentData(connection = pool) {
     `SELECT m.id, m.team_a_id AS teamA, m.team_b_id AS teamB, m.court,
             ta.category, DATE_FORMAT(m.scheduled_date, '%Y-%m-%d') AS matchDate,
             TIME_FORMAT(m.scheduled_time, '%H:%i') AS matchTime, m.status,
-            m.status_override AS statusOverride, m.round, m.duration_minutes AS durationMinutes,
+            m.status_override AS statusOverride, m.sudden_death AS suddenDeath, m.is_walkover AS isWalkover, m.round, m.duration_minutes AS durationMinutes,
             m.sets_count AS setsCount, m.points_set_1 AS pointsSet1, m.points_set_2 AS pointsSet2,
             m.points_set_3 AS pointsSet3, m.points_set_4 AS pointsSet4, m.points_set_5 AS pointsSet5
        FROM matches m
@@ -209,7 +211,7 @@ async function readTournamentData(connection = pool) {
     matches: matchRows.map(match => ({
       id: String(match.id), teamA: String(match.teamA), teamB: String(match.teamB),
       category: match.category, court: match.court, date: match.matchDate || '', time: match.matchTime,
-      status: match.status, statusOverride: Boolean(match.statusOverride), round: match.round,
+      status: match.status, statusOverride: Boolean(match.statusOverride), suddenDeath: Boolean(match.suddenDeath), isWalkover: Boolean(match.isWalkover), round: match.round,
       durationMinutes: Number(match.durationMinutes),
       setsCount: Number(match.setsCount || 3),
       pointsPerSet: [Number(match.pointsSet1), Number(match.pointsSet2), Number(match.pointsSet3), Number(match.pointsSet4 || 25), Number(match.pointsSet5 || 25)],
@@ -573,17 +575,17 @@ async function writeTournamentData(next) {
       const points = [25, 25, 15, 25, 25].map((fallback, index) => Number(match.pointsPerSet?.[index] ?? fallback));
       await connection.execute(
         `INSERT INTO matches (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time,
-           status, status_override, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3,
+           status, status_override, sudden_death, is_walkover, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3,
            points_set_4, points_set_5)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE team_a_id = VALUES(team_a_id), team_b_id = VALUES(team_b_id),
            court = VALUES(court), scheduled_date = VALUES(scheduled_date), scheduled_time = VALUES(scheduled_time),
-           status = VALUES(status), status_override = VALUES(status_override), round = VALUES(round),
+           status = VALUES(status), status_override = VALUES(status_override), sudden_death = VALUES(sudden_death), is_walkover = VALUES(is_walkover), round = VALUES(round),
            duration_minutes = VALUES(duration_minutes), sets_count = VALUES(sets_count),
            points_set_1 = VALUES(points_set_1), points_set_2 = VALUES(points_set_2), points_set_3 = VALUES(points_set_3),
            points_set_4 = VALUES(points_set_4), points_set_5 = VALUES(points_set_5)`,
         [match.id, TOURNAMENT_ID, match.teamA, match.teamB, match.court.trim(), match.date || null,
-          `${match.time}:00`, match.status, Boolean(match.statusOverride), match.round || 'group',
+          `${match.time}:00`, match.status, Boolean(match.statusOverride), Boolean(match.suddenDeath), Boolean(match.isWalkover), match.round || 'group',
           Number(match.durationMinutes || 120), Number(match.setsCount || 3), ...points]
       );
     }
@@ -914,7 +916,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
     const [matchRows] = await connection.execute(
       `SELECT id, status, sets_count AS setsCount,
               points_set_1 AS pointsSet1, points_set_2 AS pointsSet2, points_set_3 AS pointsSet3,
-              points_set_4 AS pointsSet4, points_set_5 AS pointsSet5
+              points_set_4 AS pointsSet4, points_set_5 AS pointsSet5, sudden_death AS suddenDeath
          FROM matches WHERE id = ? AND tournament_id = ? FOR UPDATE`,
       [matchId, TOURNAMENT_ID]
     );
@@ -999,8 +1001,8 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
       if (current[0] > previous[0] && current[1] <= previous[1]) eventSide = 'A';
       else if (current[1] > previous[1] && current[0] <= previous[0]) eventSide = 'B';
       const target = Number(match[`pointsSet${setNumber}`] || (setNumber === 3 ? 15 : 25));
-      const setWonSide = current[0] >= target && current[0] - current[1] >= 2 ? 0
-        : current[1] >= target && current[1] - current[0] >= 2 ? 1 : -1;
+      const setWonSide = current[0] >= target && (match.suddenDeath || current[0] - current[1] >= 2) ? 0
+        : current[1] >= target && (match.suddenDeath || current[1] - current[0] >= 2) ? 1 : -1;
       if (setWonSide >= 0) {
         const previousSetWins = setRows.slice(0, -1).reduce((wins, row) => {
           const pointsA = Number(row.points_a), pointsB = Number(row.points_b);
@@ -1021,7 +1023,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
     } else {
       current[side]++;
       const target = Number(match[`pointsSet${setNumber}`] || (setNumber === 3 ? 15 : 25));
-      const setWon = current[side] >= target && current[side] - current[1 - side] >= 2;
+      const setWon = current[side] >= target && (match.suddenDeath || current[side] - current[1 - side] >= 2);
       if (setWon) {
         const previousSetWins = setRows.slice(0, -1).reduce((wins, row) => {
           const pointsA = Number(row.points_a), pointsB = Number(row.points_b);
@@ -1366,6 +1368,9 @@ async function createTournament(body) {
   const setsCount = Number(body?.setsCount);
   const pointsPerSet = Array.isArray(body?.pointsPerSet) ? body.pointsPerSet.map(Number) : [];
   const bracketSettingsInput = body?.bracketSettings && typeof body.bracketSettings === 'object' ? body.bracketSettings : {};
+  const scheduleMode = ['continuous', 'by_time'].includes(body?.scheduleMode) ? body.scheduleMode : 'continuous';
+  const homeAndAway = Boolean(body?.homeAndAway);
+  const suddenDeath = Boolean(Number(body?.suddenDeath));
   const qualifiersPerGroup = bracketSettingsInput.qualifiersPerGroup === undefined ? 2 : Number(bracketSettingsInput.qualifiersPerGroup);
   const rankingCriteria = normalizeRankingCriteria(bracketSettingsInput.rankingCriteria);
   if (!name || name.length > 100) return { status: 400, error: 'Escribe un nombre de torneo de hasta 100 caracteres.' };
@@ -1389,10 +1394,10 @@ async function createTournament(body) {
     await connection.beginTransaction();
     await connection.execute(
       `UPDATE tournaments SET name = ?, slug = ?, setup_complete = TRUE,
-         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, sets_count = ?,
+         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, schedule_mode = ?, home_and_away = ?, sudden_death = ?, sets_count = ?,
          points_set_1 = ?, points_set_2 = ?, points_set_3 = ?, points_set_4 = ?, points_set_5 = ?, status = 'active'
        WHERE id = ?`,
-      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), setsCount, ...targets, TOURNAMENT_ID]
+      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), scheduleMode, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
     );
     await connection.commit();
     data = await readTournamentData();
@@ -1419,7 +1424,8 @@ async function resetTournament() {
     await connection.execute("DELETE FROM users WHERE role = 'referee' AND id NOT IN (SELECT referee_user_id FROM score_events)");
     await connection.execute(
       `UPDATE tournaments SET name = 'Torneo pendiente', slug = ?, description = NULL, setup_complete = FALSE,
-         selected_branches = NULL, age_categories = NULL, tournament_days = NULL, sets_count = 3,
+         selected_branches = NULL, age_categories = NULL, tournament_days = NULL, schedule_mode = 'continuous',
+         home_and_away = FALSE, sudden_death = FALSE, sets_count = 3,
          bracket_settings = JSON_OBJECT('qualifiersPerGroup', 2, 'rankingCriteria', JSON_ARRAY('performance', 'sets', 'points')),
          points_set_1 = 25, points_set_2 = 25, points_set_3 = 15, points_set_4 = 25, points_set_5 = 25,
          status = 'planned' WHERE id = ?`, [`torneo-pendiente-${TOURNAMENT_ID}`, TOURNAMENT_ID]

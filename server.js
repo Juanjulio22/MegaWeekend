@@ -922,7 +922,7 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
     );
     const match = matchRows[0];
     if (!match) { await connection.rollback(); transactionOpen = false; return { status: 404, error: 'No se encontró el partido.' }; }
-    if (match.status === 'final') { await connection.rollback(); transactionOpen = false; return { status: 409, error: 'El partido finalizó. El marcador ya está cerrado y no admite cambios.' }; }
+    if (match.status === 'final' && action !== 'undo') { await connection.rollback(); transactionOpen = false; return { status: 409, error: 'El partido finalizó. El marcador ya está cerrado y no admite cambios.' }; }
     if (action === 'undo') {
       const [eventRows] = await connection.execute(
         `SELECT e.id, e.set_number, e.scoring_side
@@ -1774,6 +1774,32 @@ async function handleAPI(request, response, url) {
     publish();
     return sendJSON(response, 200, { data, assignments: await readGroupDraftAssignments() });
   }
+  if (url.pathname === '/api/admin/score-undo-requests' && request.method === 'GET') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const [requests] = await pool.execute(
+      `SELECT r.id, r.match_id AS matchId, r.referee_user_id AS refereeId, u.display_name AS refereeName,
+              m.team_a_id AS teamA, m.team_b_id AS teamB, r.requested_at AS requestedAt
+         FROM score_undo_requests r
+         JOIN users u ON u.id = r.referee_user_id JOIN matches m ON m.id = r.match_id
+        WHERE r.tournament_id = ? AND r.status = 'pending' ORDER BY r.requested_at, r.id`, [TOURNAMENT_ID]
+    );
+    return sendJSON(response, 200, { requests: requests.map(item => ({ ...item, id: String(item.id), matchId: String(item.matchId), refereeId: String(item.refereeId) })) });
+  }
+  const undoDecision = url.pathname.match(/^\/api\/admin\/score-undo-requests\/(\d+)\/(approve|reject)$/);
+  if (undoDecision && request.method === 'POST') {
+    const session = requestSession(request);
+    if (!session || session.role !== 'admin') return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    const [[requestRow]] = await pool.execute("SELECT id, match_id AS matchId, referee_user_id AS refereeId FROM score_undo_requests WHERE id = ? AND tournament_id = ? AND status = 'pending' LIMIT 1", [undoDecision[1], TOURNAMENT_ID]);
+    if (!requestRow) return sendJSON(response, 404, { error: 'La solicitud ya fue atendida o no existe.' });
+    if (undoDecision[2] === 'reject') {
+      await pool.execute("UPDATE score_undo_requests SET status = 'rejected', responded_at = CURRENT_TIMESTAMP, responded_by = ? WHERE id = ? AND status = 'pending'", [session.userId, requestRow.id]);
+      return sendJSON(response, 200, { ok: true });
+    }
+    const undo = await recordPoint(String(requestRow.matchId), null, requestRow.refereeId, 'undo');
+    if (undo.error) return sendJSON(response, undo.status, { error: undo.error });
+    await pool.execute("UPDATE score_undo_requests SET status = 'approved', responded_at = CURRENT_TIMESTAMP, responded_by = ? WHERE id = ? AND status = 'pending'", [session.userId, requestRow.id]);
+    return sendJSON(response, 200, { ok: true, data });
+  }
   if (url.pathname === '/api/admin/referees' && request.method === 'GET') {
     if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
     if (!data.setupComplete) return sendJSON(response, 409, { error: 'Primero crea el torneo.' });
@@ -2028,6 +2054,16 @@ async function handleAPI(request, response, url) {
     if (validationError) return sendJSON(response, 400, { error: validationError });
     await writeTournamentData(candidate);
     return sendJSON(response, 200, data);
+  }
+  if (url.pathname === '/api/score/undo-request' && request.method === 'POST') {
+    if (!requireRole(request, ['referee'])) return sendJSON(response, 403, { error: 'Solo una sesión de árbitro puede solicitar revertir un cambio.' });
+    const session = requestSession(request), body = await readJSON(request), matchId = String(body.matchId || '');
+    if (!data.matches.some(match => String(match.id) === matchId && match.undoAvailable)) return sendJSON(response, 409, { error: 'No hay un cambio reciente para solicitar.' });
+    const [[pending]] = await pool.execute("SELECT id FROM score_undo_requests WHERE tournament_id = ? AND match_id = ? AND status = 'pending' LIMIT 1", [TOURNAMENT_ID, matchId]);
+    if (pending) return sendJSON(response, 409, { error: 'Ya hay una solicitud pendiente para este partido.' });
+    await pool.execute("INSERT INTO score_undo_requests (tournament_id, match_id, referee_user_id) VALUES (?, ?, ?)", [TOURNAMENT_ID, matchId, session.userId]);
+    publish({ type: 'score-undo-request', matchId });
+    return sendJSON(response, 200, { ok: true });
   }
   if (url.pathname === '/api/score' && request.method === 'POST') {
     if (!requireRole(request, ['referee'])) return sendJSON(response, 403, { error: 'Solo una sesión de árbitro puede cambiar el marcador.' });

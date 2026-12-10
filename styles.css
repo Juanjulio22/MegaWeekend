@@ -72,8 +72,7 @@ button,input,select{font:inherit}button{color:inherit}
 .art-ball span:nth-child(2){transform:rotate(-56deg)}.art-ball span:nth-child(3){width:95px;height:2px;transform:rotate(27deg)}
 .art-caption{position:absolute;left:21px;right:21px;bottom:17px;display:flex;align-items:center;justify-content:space-between;color:var(--muted);font:500 9px var(--mono);letter-spacing:1px}
 .art-caption b{font-weight:500;color:var(--accent)}
-.walkover-tag{display:inline-grid;place-items:center;min-width:28px;height:22px;border:2px solid var(--accent);border-radius:6px;color:var(--accent);font:700 11px var(--mono)}
-.walkover-toggle{width:100%;margin-top:10px}
+
 /* Marcadores */
 .section-heading{display:flex;align-items:flex-end;justify-content:space-between;padding:14px 0 18px;border-bottom:1px solid var(--line)}
 .section-heading .eyebrow{margin-bottom:8px}
@@ -233,7 +232,8 @@ button,input,select{font:inherit}button{color:inherit}
 .footer{max-width:1264px;margin:0 auto;padding:36px 28px 24px;border-top:1px solid var(--line)}
 .footer-main{display:flex;justify-content:space-between;gap:40px;align-items:flex-start}
 .footer-about{max-width:420px}
-
+.walkover-tag{display:inline-grid;place-items:center;min-width:28px;height:22px;border:2px solid var(--accent);border-radius:6px;color:var(--accent);font:700 11px var(--mono)}
+.walkover-toggle{width:100%;margin-top:10px}
 .footer-about p{margin:14px 0 0;font-size:11px;line-height:1.7;color:var(--muted)}
 .footer-links{display:flex;flex-direction:column;align-items:flex-start;gap:9px}
 .footer-links .eyebrow{margin-bottom:4px}

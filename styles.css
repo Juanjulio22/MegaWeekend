@@ -458,3 +458,17 @@ button,input,select{font:inherit}button{color:inherit}
 @media(max-width:500px){.ref-match-picker{gap:10px;margin-top:13px;padding:11px}.ref-match-filters{gap:8px}.ref-match-filters label{font-size:8px}.ref-match-filters select,.ref-match-filters input{min-height:44px;padding:10px;font-size:12px}.ref-match-list-heading span{font-size:7px}.ref-match-list{max-height:clamp(145px,28vh,220px);gap:6px}.ref-match-option{padding:10px;gap:6px 8px}.ref-match-option>strong{font-size:10px}.ref-match-option>small{font-size:7px}}
 
 
+
+
+/* Nuevas opciones de grupos y arbitraje */
+.public-group-title,.admin-group-table-card h3{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.group-match-count{display:inline-flex;align-items:center;justify-content:center;min-width:54px;padding:5px 9px;border:3px solid #101014;border-radius:8px;background:#ffcf00;color:#101014;font:700 9px var(--mono);white-space:nowrap;line-height:1}
+.public-group-title .group-match-count{margin-left:auto}
+.setup-inline-check{display:flex;align-items:center;gap:8px}
+.walkover-tag{display:inline-grid;place-items:center;min-width:28px;height:22px;border:2px solid var(--accent);border-radius:6px;color:var(--accent);font:700 11px var(--mono)}
+.walkover-toggle{width:100%;margin-top:10px}
+.undo-requests-panel{margin:0 0 18px}
+.undo-request-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid var(--line-soft)}
+.undo-request-row p{margin:4px 0 0;color:var(--muted);font-size:11px}
+.undo-request-actions{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:500px){.group-match-count{padding:4px 6px;border-width:2px;font-size:8px}.undo-request-row{align-items:flex-start;flex-direction:column}}

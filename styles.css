@@ -495,3 +495,7 @@ button,input,select{font:inherit}button{color:inherit}
 .setup-home-away-option small{color:var(--muted);font-size:8px;line-height:1.4}
 @media(max-width:760px){.tournament-game-settings{grid-template-columns:1fr}}
 @media(max-width:540px){.tournament-game-card{padding:12px}.setup-home-away-options{grid-template-columns:1fr}.setup-home-away-option{align-items:center}}
+
+.tournament-calendar-panel{margin:0 0 16px}
+.tournament-calendar-panel .tournament-day-list{margin-top:10px}
+.tournament-calendar-panel .tournament-day-list .sidebar-intro{margin:0}

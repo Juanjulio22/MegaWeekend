@@ -1750,6 +1750,32 @@ async function handleAPI(request, response, url) {
     publish();
     return sendJSON(response, 200, { data, added: true });
   }
+  const deleteTournamentDay = url.pathname.match(/^\/api\/admin\/tournament\/days\/(\d{4}-\d{2}-\d{2})$/);
+  if (deleteTournamentDay && request.method === 'DELETE') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    if (!data.setupComplete) return sendJSON(response, 409, { error: 'Primero crea el torneo.' });
+    const day = decodeURIComponent(deleteTournamentDay[1]);
+    if (!isCalendarDate(day)) return sendJSON(response, 400, { error: 'La fecha no es válida.' });
+    const days = normalizeTournamentDays(data.tournamentSettings?.days || []);
+    if (!days.includes(day)) return sendJSON(response, 404, { error: 'La fecha no está registrada en este torneo.' });
+    if (days.length <= 1) return sendJSON(response, 409, { error: 'El torneo debe conservar al menos una fecha.' });
+    const [[matchesUsingDay]] = await pool.execute(
+      'SELECT COUNT(*) AS total FROM matches WHERE tournament_id = ? AND scheduled_date = ?',
+      [TOURNAMENT_ID, day]
+    );
+    const [[sessionsUsingDay]] = await pool.execute(
+      'SELECT COUNT(*) AS total FROM tournament_group_configurations WHERE tournament_id = ? AND session_date = ?',
+      [TOURNAMENT_ID, day]
+    );
+    if (Number(matchesUsingDay.total) || Number(sessionsUsingDay.total)) {
+      return sendJSON(response, 409, { error: 'Esta fecha está asignada a partidos o jornadas. Cambia primero esas fechas y vuelve a intentarlo.' });
+    }
+    const updatedDays = days.filter(item => item !== day);
+    await pool.execute('UPDATE tournaments SET tournament_days = ? WHERE id = ?', [JSON.stringify(updatedDays), TOURNAMENT_ID]);
+    data = await readTournamentData();
+    publish();
+    return sendJSON(response, 200, { data });
+  }
   if (url.pathname === '/api/admin/tournament' && request.method === 'DELETE') {
     if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
     if (!data.setupComplete) return sendJSON(response, 409, { error: 'No hay un torneo creado para eliminar.' });

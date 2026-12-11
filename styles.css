@@ -489,7 +489,7 @@ button,input,select{font:inherit}button{color:inherit}
 .setup-home-away-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .setup-home-away-option{display:flex;align-items:flex-start;gap:9px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.02);color:var(--text-2);cursor:pointer}
 .setup-home-away-option:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
-.setup-home-away-option input{flex:none;margin:2px 0 0;accent-color:var(--accent)}
+.setup-home-away-option input[type=radio]{appearance:auto;flex:none;width:16px;min-width:16px;height:16px;margin:2px 0 0;padding:0;border:0;border-radius:50%;background:transparent;box-shadow:none;accent-color:var(--accent)}
 .setup-home-away-option span{display:grid;gap:4px;min-width:0}
 .setup-home-away-option strong{color:var(--text);font-size:10px}
 .setup-home-away-option small{color:var(--muted);font-size:8px;line-height:1.4}

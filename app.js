@@ -607,6 +607,43 @@
     </div>`;
   }
 
+  function renderAdminTournamentDays() {
+    const container = $('#admin-tournament-day-list');
+    if (!container) return;
+    const days = data.tournamentSettings?.days || [];
+    container.innerHTML = days.length
+      ? days.map(day => `<span class="tournament-day-chip">${escapeHTML(shortDate(day))}</span>`).join('')
+      : '<p class="sidebar-intro">Todavía no hay fechas registradas.</p>';
+  }
+
+  async function addAdminTournamentDay() {
+    if (authRole !== 'admin' || !apiMode) { showToast('Inicia sesión como organizador para agregar fechas.'); return; }
+    const input = $('#admin-tournament-day-input');
+    const button = $('#admin-add-tournament-day');
+    const day = input?.value || '';
+    if (!day) { showToast('Selecciona la nueva fecha del torneo.'); return; }
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/admin/tournament/days', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ day })
+      });
+      if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo agregar la fecha.'));
+      const result = await response.json();
+      data = result.data;
+      input.value = '';
+      renderAll();
+      const matchDate = $('#add-match-form select[name="date"]');
+      if (matchDate) matchDate.value = day;
+      const groupDate = $('#group-config-form [name="sessionDate"]');
+      if (groupDate) groupDate.value = day;
+      showToast(result.added ? 'Fecha agregada y disponible para programar partidos.' : 'Esa fecha ya estaba registrada.');
+    } catch (error) {
+      showToast(error.message || 'No se pudo agregar la fecha.');
+    } finally { button.disabled = false; }
+  }
+
   function renderAdminSchedule() {
     const categorySelect = $('#admin-schedule-category');
     if (categorySelect) {
@@ -660,6 +697,7 @@
     updateMatchTeamOptions();
     if ($('#match-set-targets') && !$('#match-set-targets').childElementCount) syncPointFields($('#add-match-form'), '#match-set-targets', '');
     renderAdminSchedule();
+    renderAdminTournamentDays();
     const teamRow = team => `<div class="admin-team-row"><span class="team-color-dot">${team.imageData ? `<img src="${escapeHTML(team.imageData)}" alt="" />` : escapeHTML(initials(team.name))}</span><input class="team-edit-input" data-team-input="${escapeHTML(team.id)}" value="${escapeHTML(team.name)}" maxlength="40" aria-label="Nombre de ${escapeHTML(team.name)}" autocomplete="off" /><select class="team-category-input" data-team-category="${escapeHTML(team.id)}" aria-label="Categoría de ${escapeHTML(team.name)}">${categoryOptions(team.category, true)}</select><label class="team-image-picker" title="Cambiar imagen">📷<input type="file" accept="image/png,image/jpeg,image/webp" data-team-image="${escapeHTML(team.id)}" aria-label="Cambiar imagen de ${escapeHTML(team.name)}" /></label>${team.imageData ? `<button class="icon-button" data-remove-team-image="${escapeHTML(team.id)}" title="Quitar imagen" aria-label="Quitar imagen">⌫</button>` : ''}<button class="save-team-button" data-save-team="${escapeHTML(team.id)}">Guardar</button><button class="icon-button" data-delete-team="${escapeHTML(team.id)}" title="Eliminar equipo" aria-label="Eliminar equipo">×</button></div>`;
     const legacyCategories = ['masculino', 'femenino', 'mixto'].filter(category => data.teams.some(team => team.category === category));
     const categories = [...availableCategories(), ...legacyCategories.filter(category => !availableCategories().includes(category))];
@@ -1262,6 +1300,7 @@
     if (event.target.closest('#auth-close') || event.target.id === 'auth-modal') { closeAuth(); return; }
     const refereeMatchOption = event.target.closest('[data-referee-match]');
     if (refereeMatchOption) { selectedMatchId = refereeMatchOption.dataset.refereeMatch; renderReferee(); return; }
+    if (event.target.closest('#admin-add-tournament-day')) { addAdminTournamentDay(); return; }
     if (event.target.closest('#add-tournament-day')) {
       const input = $('#tournament-day-input');
       if (!input.value) { showToast('Selecciona una fecha primero.'); return; }

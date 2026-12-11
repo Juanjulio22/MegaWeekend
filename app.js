@@ -1126,7 +1126,7 @@
     try {
       const response = await fetch('/api/admin/tournament', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, scheduleMode: form.elements.scheduleMode.value, homeAndAway: form.elements.homeAndAway.checked, suddenDeath: Number(form.elements.suddenDeath.value), bracketSettings: { qualifiersPerGroup, rankingCriteria } })
+        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, scheduleMode: form.elements.scheduleMode.value, homeAndAway: form.elements.homeAndAway.value === 'true', suddenDeath: Number(form.elements.suddenDeath.value), bracketSettings: { qualifiersPerGroup, rankingCriteria } })
       });
       if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo crear el torneo.'));

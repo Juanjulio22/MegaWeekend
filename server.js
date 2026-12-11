@@ -1734,6 +1734,22 @@ async function handleAPI(request, response, url) {
     const result = await createTournament(await readJSON(request));
     return sendJSON(response, result.status, result.error ? { error: result.error } : result);
   }
+  if (url.pathname === '/api/admin/tournament/days' && request.method === 'POST') {
+    if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
+    if (!data.setupComplete) return sendJSON(response, 409, { error: 'Primero crea el torneo.' });
+    const body = await readJSON(request);
+    const day = String(body.day || '').trim();
+    if (!isCalendarDate(day)) return sendJSON(response, 400, { error: 'Selecciona una fecha válida.' });
+    const days = normalizeTournamentDays(data.tournamentSettings?.days || []);
+    if (days.includes(day)) return sendJSON(response, 200, { data, added: false });
+    if (days.length >= 100) return sendJSON(response, 400, { error: 'El torneo ya tiene el máximo de 100 fechas.' });
+    days.push(day);
+    days.sort();
+    await pool.execute('UPDATE tournaments SET tournament_days = ? WHERE id = ?', [JSON.stringify(days), TOURNAMENT_ID]);
+    data = await readTournamentData();
+    publish();
+    return sendJSON(response, 200, { data, added: true });
+  }
   if (url.pathname === '/api/admin/tournament' && request.method === 'DELETE') {
     if (!requireRole(request, ['admin'])) return sendJSON(response, 403, { error: 'Se requiere acceso de organizador.' });
     if (!data.setupComplete) return sendJSON(response, 409, { error: 'No hay un torneo creado para eliminar.' });

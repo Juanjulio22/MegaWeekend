@@ -472,3 +472,26 @@ button,input,select{font:inherit}button{color:inherit}
 .undo-request-row p{margin:4px 0 0;color:var(--muted);font-size:11px}
 .undo-request-actions{display:flex;gap:8px;flex-wrap:wrap}
 @media(max-width:500px){.group-match-count{padding:4px 6px;border-width:2px;font-size:8px}.undo-request-row{align-items:flex-start;flex-direction:column}}
+
+
+/* Diseño del bloque de formato y modalidad del torneo */
+.tournament-game-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:stretch}
+.tournament-game-card{display:grid;align-content:start;gap:14px;min-width:0;margin:0;padding:15px;border:1px solid var(--line);border-radius:var(--radius-sm);background:rgba(255,255,255,.015)}
+.tournament-game-card>label{display:grid;gap:7px;color:var(--muted);font-size:10px}
+.tournament-game-card>label select{width:100%;min-width:0}
+.setup-set-targets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:end;gap:9px;margin:0}
+.setup-set-targets>span{grid-column:1/-1;margin-bottom:1px;color:var(--text-2);font-size:10px;font-weight:600}
+.setup-set-targets label{min-width:0;gap:6px;font-size:9px}
+.setup-set-targets input{min-width:0;padding:10px 9px}
+.tournament-game-card>.form-hint{margin:0;line-height:1.5}
+.setup-home-away{min-width:0;margin:0;padding:10px;border:1px solid var(--line-soft);border-radius:var(--radius-sm);background:var(--field)}
+.setup-home-away legend{padding:0 5px;color:var(--text-2);font-size:10px;font-weight:600}
+.setup-home-away-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.setup-home-away-option{display:flex;align-items:flex-start;gap:9px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.02);color:var(--text-2);cursor:pointer}
+.setup-home-away-option:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.setup-home-away-option input{flex:none;margin:2px 0 0;accent-color:var(--accent)}
+.setup-home-away-option span{display:grid;gap:4px;min-width:0}
+.setup-home-away-option strong{color:var(--text);font-size:10px}
+.setup-home-away-option small{color:var(--muted);font-size:8px;line-height:1.4}
+@media(max-width:760px){.tournament-game-settings{grid-template-columns:1fr}}
+@media(max-width:540px){.tournament-game-card{padding:12px}.setup-home-away-options{grid-template-columns:1fr}.setup-home-away-option{align-items:center}}

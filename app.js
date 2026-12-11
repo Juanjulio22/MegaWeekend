@@ -612,8 +612,26 @@
     if (!container) return;
     const days = data.tournamentSettings?.days || [];
     container.innerHTML = days.length
-      ? days.map(day => `<span class="tournament-day-chip">${escapeHTML(shortDate(day))}</span>`).join('')
+      ? days.map(day => `<span class="tournament-day-chip">${escapeHTML(shortDate(day))}<button type="button" data-delete-admin-day="${escapeHTML(day)}" aria-label="Eliminar fecha ${escapeHTML(shortDate(day))}" title="Eliminar fecha">×</button></span>`).join('')
       : '<p class="sidebar-intro">Todavía no hay fechas registradas.</p>';
+  }
+
+  async function removeAdminTournamentDay(day) {
+    if (authRole !== 'admin' || !apiMode) { showToast('Inicia sesión como organizador para eliminar fechas.'); return; }
+    if (!window.confirm(`¿Eliminar la fecha ${shortDate(day)} del torneo?`)) return;
+    try {
+      const response = await fetch(`/api/admin/tournament/days/${encodeURIComponent(day)}`, {
+        method: 'DELETE', credentials: 'same-origin'
+      });
+      if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
+      if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo eliminar la fecha.'));
+      const result = await response.json();
+      data = result.data;
+      renderAll();
+      showToast('Fecha eliminada del torneo.');
+    } catch (error) {
+      showToast(error.message || 'No se pudo eliminar la fecha.');
+    }
   }
 
   async function addAdminTournamentDay() {
@@ -1301,6 +1319,8 @@
     const refereeMatchOption = event.target.closest('[data-referee-match]');
     if (refereeMatchOption) { selectedMatchId = refereeMatchOption.dataset.refereeMatch; renderReferee(); return; }
     if (event.target.closest('#admin-add-tournament-day')) { addAdminTournamentDay(); return; }
+    const deleteAdminDay = event.target.closest('[data-delete-admin-day]');
+    if (deleteAdminDay) { removeAdminTournamentDay(deleteAdminDay.dataset.deleteAdminDay); return; }
     if (event.target.closest('#add-tournament-day')) {
       const input = $('#tournament-day-input');
       if (!input.value) { showToast('Selecciona una fecha primero.'); return; }

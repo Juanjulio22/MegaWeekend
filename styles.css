@@ -527,5 +527,13 @@ button,input,select{font:inherit}button{color:inherit}
 .bracket-tree .bracket-round>h3{display:flex;align-items:flex-end;min-height:24px}
 .bracket-tree .bracket-round-matches{display:flex;flex:1;flex-direction:column;justify-content:space-around;gap:12px;min-height:0}
 .bracket-tree .bracket-match-card{position:relative}
-.bracket-tree .bracket-round:not(:last-child) .bracket-match-card::after{content:"";position:absolute;top:50%;right:-15px;width:15px;border-top:1px solid var(--accent-line);pointer-events:none}
-.bracket-tree .bracket-round:not(:first-child) .bracket-match-card::before{content:"";position:absolute;left:-15px;top:-50%;bottom:-50%;width:15px;background:linear-gradient(var(--accent-line),var(--accent-line)) right top/1px 100% no-repeat,linear-gradient(var(--accent-line),var(--accent-line)) left center/100% 1px no-repeat;pointer-events:none}
+.bracket-tree{position:relative}
+.bracket-tree .bracket-round{position:relative;z-index:1}
+.bracket-tree .bracket-match-card::before,.bracket-tree .bracket-match-card::after{content:none}
+.bracket-connectors{position:absolute;inset:0 auto auto 0;z-index:0;overflow:visible;pointer-events:none}
+.bracket-connector-path{fill:none;stroke:var(--accent-line);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.standings-mobile-results{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;margin-top:9px;padding-top:8px;border-top:1px solid var(--line-soft)}
+.standings-mobile-results .standings-mobile-result{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0;padding:6px 8px;border:1px solid var(--line-soft);border-radius:6px;background:rgba(0,0,0,.12);font:400 8px var(--mono)}
+.standings-mobile-results .standings-mobile-result span{display:block;min-width:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--muted);font:500 8px var(--mono);letter-spacing:.04em;text-transform:uppercase}
+.standings-mobile-results .standings-mobile-result strong{color:var(--accent);font:600 10px var(--mono)}
+.standings-mobile-results .standings-no-results{grid-column:1/-1;margin:0;color:var(--muted);font:400 8px var(--mono)}

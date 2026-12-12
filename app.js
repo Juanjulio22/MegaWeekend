@@ -313,8 +313,79 @@
     return `<div class="standings-wrap"><h4>Tabla de posiciones</h4>
       <div class="standings-table-scroll standings-desktop"><table class="standings-table"><thead><tr><th>Pos.</th><th>Equipo</th><th>PJ</th><th>PG</th><th>PP</th><th>Pts</th><th>Sets +/−</th><th>Coef. sets</th><th>Puntos +/−</th><th>Coef. puntos</th>${resultColumns.map(line => `<th>${line}</th>`).join('')}</tr></thead>
       <tbody>${standings.map((row, index) => `<tr><td>${index + 1}</td><th scope="row">${escapeHTML(row.name)}</th><td>${row.played}</td><td>${row.wins}</td><td>${row.losses}</td><td><strong>${row.points}</strong></td><td>${row.setsWon}/${row.setsLost}</td><td>${coefficient(row.setsWon, row.setsLost, row.played)}</td><td>${row.ralliesWon}/${row.ralliesLost}</td><td>${coefficient(row.ralliesWon, row.ralliesLost, row.played)}</td>${resultColumns.map(line => `<td>${row.scorelines[line] || 0}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-      <div class="standings-mobile-list">${standings.map((row, index) => `<article class="standings-mobile-card"><div class="standings-mobile-head"><span class="standings-rank">${index + 1}</span><strong>${escapeHTML(row.name)}</strong><b class="standings-points">${row.points}<small>PTS</small></b></div><div class="standings-mobile-stats"><span><small>PJ</small><b>${row.played}</b></span><span><small>PG</small><b>${row.wins}</b></span><span><small>PP</small><b>${row.losses}</b></span><span><small>SETS +/−</small><b>${row.setsWon}/${row.setsLost}</b></span><span><small>COEF. SETS</small><b>${coefficient(row.setsWon, row.setsLost, row.played)}</b></span><span><small>PUNTOS +/−</small><b>${row.ralliesWon}/${row.ralliesLost}</b></span><span><small>COEF. PUNTOS</small><b>${coefficient(row.ralliesWon, row.ralliesLost, row.played)}</b></span></div></article>`).join('')}</div>
+      <div class="standings-mobile-list">${standings.map((row, index) => `<article class="standings-mobile-card"><div class="standings-mobile-head"><span class="standings-rank">${index + 1}</span><strong>${escapeHTML(row.name)}</strong><b class="standings-points">${row.points}<small>PTS</small></b></div><div class="standings-mobile-stats"><span><small>PJ</small><b>${row.played}</b></span><span><small>PG</small><b>${row.wins}</b></span><span><small>PP</small><b>${row.losses}</b></span><span><small>SETS +/−</small><b>${row.setsWon}/${row.setsLost}</b></span><span><small>COEF. SETS</small><b>${coefficient(row.setsWon, row.setsLost, row.played)}</b></span><span><small>PUNTOS +/−</small><b>${row.ralliesWon}/${row.ralliesLost}</b></span><span><small>COEF. PUNTOS</small><b>${coefficient(row.ralliesWon, row.ralliesLost, row.played)}</b></span></div><div class="standings-mobile-results">${row.matchResults.map((result, matchIndex) => `<div class="standings-mobile-result"><span>Partido ${matchIndex + 1}</span><strong>${escapeHTML(result.score)}</strong></div>`).join('') || '<p class="standings-no-results">Sin partidos jugados</p>'}</div></article>`).join('')}</div>
       <p class="standings-note">Puntos por set: ${pointsWon} ganado, ${pointsLost} perdido. Prioridad: ${escapeHTML(tieBreaks)}.</p></div>`;
+  }
+
+  function drawBracketConnectors(root, bracket) {
+    if (!root || !bracket?.rounds?.length || root.clientWidth === 0) return;
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const oldSvg = root.querySelector('.bracket-connectors');
+    if (oldSvg) oldSvg.remove();
+    const width = Math.max(root.scrollWidth, root.clientWidth);
+    const height = Math.max(root.scrollHeight, root.clientHeight);
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.classList.add('bracket-connectors');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.setAttribute('preserveAspectRatio', 'none');
+
+    const nodes = bracket.rounds.flatMap(round => round.matches || []);
+    const elements = new Map();
+    root.querySelectorAll('[data-bracket-node]').forEach(element => elements.set(String(element.dataset.bracketNode), element));
+    const incoming = new Map();
+    for (const node of nodes) {
+      const targetId = String(node.nextMatchId || '');
+      if (!targetId || !elements.has(targetId)) continue;
+      if (!incoming.has(targetId)) incoming.set(targetId, []);
+      incoming.get(targetId).push(node);
+    }
+    const rootRect = root.getBoundingClientRect();
+    const originX = rootRect.left + root.clientLeft;
+    const originY = rootRect.top + root.clientTop;
+    const format = value => Number(value).toFixed(1);
+    for (const [targetId, sources] of incoming) {
+      const target = elements.get(targetId);
+      if (!target) continue;
+      const targetRect = target.getBoundingClientRect();
+      const targetX = targetRect.left - originX + root.scrollLeft;
+      const targetY = targetRect.top - originY + root.scrollTop + targetRect.height / 2;
+      const sourcePoints = sources.map(node => {
+        const card = elements.get(String(node.id));
+        if (!card) return null;
+        const rect = card.getBoundingClientRect();
+        return { x: rect.right - originX + root.scrollLeft, y: rect.top - originY + root.scrollTop + rect.height / 2 };
+      }).filter(Boolean);
+      if (!sourcePoints.length) continue;
+      const rightMost = Math.max(...sourcePoints.map(point => point.x));
+      const branchX = (rightMost + targetX) / 2;
+      const topY = Math.min(...sourcePoints.map(point => point.y));
+      const bottomY = Math.max(...sourcePoints.map(point => point.y));
+      const junctionY = (topY + bottomY) / 2;
+      const commands = sourcePoints.map(point => 'M ' + format(point.x) + ' ' + format(point.y) + ' H ' + format(branchX));
+      if (sourcePoints.length > 1) commands.push('M ' + format(branchX) + ' ' + format(topY) + ' V ' + format(bottomY));
+      if (Math.abs(junctionY - targetY) > 1) commands.push('M ' + format(branchX) + ' ' + format(junctionY) + ' V ' + format(targetY));
+      commands.push('M ' + format(branchX) + ' ' + format(targetY) + ' H ' + format(targetX));
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute('class', 'bracket-connector-path');
+      path.setAttribute('d', commands.join(' '));
+      svg.append(path);
+    }
+    root.prepend(svg);
+  }
+
+  function redrawBracketConnectors() {
+    document.querySelectorAll('.bracket-tree').forEach(root => {
+      const category = root.dataset.bracketCategory || '';
+      const bracket = (data.brackets || []).find(item => String(item.category) === String(category));
+      if (bracket) drawBracketConnectors(root, bracket);
+    });
+  }
+
+  function scheduleBracketConnectorRedraw() {
+    window.requestAnimationFrame(redrawBracketConnectors);
   }
 
   function renderBracketMatch(node) {
@@ -322,7 +393,7 @@
     const wins = match ? setWins(match) : [0, 0];
     const winner = node.winnerTeamId || (match?.status === 'final' && wins[0] !== wins[1] ? (wins[0] > wins[1] ? match.teamA : match.teamB) : '');
     const label = match?.status === 'final' ? 'FINALIZADO' : match?.status === 'live' ? 'EN VIVO' : match ? 'PROGRAMADO' : 'ESPERANDO CLASIFICACIÓN';
-    return `<article class="bracket-match-card"><div class="bracket-match-state">${escapeHTML(label)}</div>
+    return `<article class="bracket-match-card" data-bracket-node="${escapeHTML(node.id)}"><div class="bracket-match-state">${escapeHTML(label)}</div>
       <div class="bracket-team-row ${winner && winner === node.teamA ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamA ? teamName(node.teamA) : 'Por definir')}</span><b>${match ? wins[0] : '—'}</b></div>
       <div class="bracket-team-row ${winner && winner === node.teamB ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamB ? teamName(node.teamB) : 'Por definir')}</span><b>${match ? wins[1] : '—'}</b></div>
       ${match ? `<p class="bracket-match-meta">${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)} · ${escapeHTML(match.court)}</p>` : ''}</article>`;
@@ -339,9 +410,10 @@
       const championId = finalNode?.winnerTeamId || (finalMatch?.status === 'final' && wins[0] !== wins[1] ? (wins[0] > wins[1] ? finalMatch.teamA : finalMatch.teamB) : '');
       return `<section class="public-bracket-session">
       <header class="public-bracket-heading"><div><span class="category-tag">${escapeHTML(categoryLabel(bracket.category))}</span><p>Llaves y rondas de esta categoría.</p></div>${championId ? `<strong class="bracket-champion">🏆 Campeón: ${escapeHTML(teamName(championId))}</strong>` : ''}</header>
-      <div class="bracket-rounds bracket-tree">${bracket.rounds.map(round => `<section class="bracket-round"><h3>${escapeHTML(round.label)}</h3><div class="bracket-round-matches">${round.matches.map(renderBracketMatch).join('')}</div></section>`).join('')}</div>
+      <div class="bracket-rounds bracket-tree" data-bracket-category="${escapeHTML(bracket.category)}">${bracket.rounds.map(round => `<section class="bracket-round"><h3>${escapeHTML(round.label)}</h3><div class="bracket-round-matches">${round.matches.map(renderBracketMatch).join('')}</div></section>`).join('')}</div>
     </section>`;
     }).join('');
+    scheduleBracketConnectorRedraw();
   }
 
   function renderMatchesByRound(matches) {
@@ -401,17 +473,18 @@
     }
     container.innerHTML = brackets.map(bracket => `<section class="admin-bracket-session"><header class="admin-bracket-heading"><div><h3>${escapeHTML(categoryLabel(bracket.category))}</h3><p>${bracket.qualified.length} clasificados · ${escapeHTML(shortDate(bracket.schedule.date))} · ${escapeHTML(bracket.schedule.court)}</p></div><button class="button button-danger" type="button" data-delete-bracket="${escapeHTML(bracket.category)}">Retirar llave</button></header>
       ${renderBracketQualifierEditor(bracket)}
-      <div class="bracket-rounds">${bracket.rounds.map(round => `<section class="bracket-round"><h3>${escapeHTML(round.label)}</h3><div class="bracket-round-matches">${round.matches.map(node => {
+      <div class="bracket-rounds bracket-tree" data-bracket-category="${escapeHTML(bracket.category)}">${bracket.rounds.map(round => `<section class="bracket-round"><h3>${escapeHTML(round.label)}</h3><div class="bracket-round-matches">${round.matches.map(node => {
         const match = data.matches.find(item => item.id === node.matchId);
         const options = selected => bracket.qualified.map(team => `<option value="${escapeHTML(team.teamId)}" ${String(team.teamId) === String(selected || '') ? 'selected' : ''}>${escapeHTML(teamName(team.teamId))}</option>`).join('');
         const currentWinner = node.winnerTeamId || '';
-        return `<article class="bracket-match-card"><div class="bracket-match-state">${escapeHTML(match ? statusText(match.status) : 'ESPERANDO CLASIFICACIÓN')}</div>
+        return `<article class="bracket-match-card" data-bracket-node="${escapeHTML(node.id)}"><div class="bracket-match-state">${escapeHTML(match ? statusText(match.status) : 'ESPERANDO CLASIFICACIÓN')}</div>
           <div class="bracket-team-row ${currentWinner && currentWinner === node.teamA ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamA ? teamName(node.teamA) : 'Por definir')}</span>${match ? `<b>${setWins(match)[0]}</b>` : ''}</div>
           <div class="bracket-team-row ${currentWinner && currentWinner === node.teamB ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamB ? teamName(node.teamB) : 'Por definir')}</span>${match ? `<b>${setWins(match)[1]}</b>` : ''}</div>
           ${match?.status === 'scheduled' ? `<form class="bracket-edit-form" data-category="${escapeHTML(bracket.category)}" data-node="${escapeHTML(node.id)}"><label>Equipo A<select name="teamA">${options(node.teamA)}</select></label><label>Equipo B<select name="teamB">${options(node.teamB)}</select></label><button class="button button-ghost" type="submit">Editar cruce</button></form>` : ''}
           ${match?.status === 'final' ? `<form class="bracket-winner-form" data-category="${escapeHTML(bracket.category)}" data-node="${escapeHTML(node.id)}"><label>Ganador confirmado<select name="winnerTeamId"><option value="${escapeHTML(node.teamA)}" ${currentWinner === node.teamA ? 'selected' : ''}>${escapeHTML(teamName(node.teamA))}</option><option value="${escapeHTML(node.teamB)}" ${currentWinner === node.teamB ? 'selected' : ''}>${escapeHTML(teamName(node.teamB))}</option></select></label><button class="button button-ghost" type="submit">Guardar corrección</button></form>` : ''}
           ${match ? `<p class="bracket-match-meta">${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)} · ${escapeHTML(match.court)}</p>` : ''}</article>`;
       }).join('')}</div></section>`).join('')}</div></section>`).join('');
+    scheduleBracketConnectorRedraw();
   }
 
   async function loadAdminBrackets() {
@@ -1136,6 +1209,7 @@
     $$('.app-view').forEach(section => { section.hidden = section.id !== `view-${view}`; });
     $$('.nav-link').forEach(button => button.classList.toggle('active', button.dataset.view === view));
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    scheduleBracketConnectorRedraw();
   }
   function setAuthMode(mode) {
     const role = $('#auth-role-input').value;
@@ -1737,6 +1811,9 @@
   });
 
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('#auth-modal').hidden) closeAuth(); });
+
+  window.addEventListener('resize', scheduleBracketConnectorRedraw, { passive: true });
+  if (document.fonts?.ready) document.fonts.ready.then(scheduleBracketConnectorRedraw);
 
   async function start() {
     try {

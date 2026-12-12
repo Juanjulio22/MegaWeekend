@@ -12,7 +12,7 @@ Aplicación web para administrar torneos de vóley. Al crear el torneo, el organ
 ## Preparar la base de datos
 
 1. En MySQL Workbench ejecuta `schema.mysql.sql` para crear la base `mega_weekend` y sus tablas.
-2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql`, `MIGRATION-CLASIFICACION-ETAPAS.sql` y `MIGRATION-PROGRAMACION-ARBITRAJE.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores.
+2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql`, `MIGRATION-CLASIFICACION-ETAPAS.sql`, `MIGRATION-PROGRAMACION-ARBITRAJE.sql` y `MIGRATION-PUNTOS-W-VALIDACION.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores.
 3. Crea un usuario de aplicación con permisos `SELECT`, `INSERT`, `UPDATE` y `DELETE` sobre `mega_weekend`.
 
 La base debe estar preparada antes de iniciar el servidor. Las claves de acceso se almacenan como hashes scrypt.
@@ -47,15 +47,15 @@ El correo se envía mediante Resend. Crea una cuenta, verifica un dominio o remi
 
 Al crear el torneo, el organizador puede elegir programación corrida o por horario, activar ida y vuelta y definir si el último punto se juega a punto muerte. Al publicar los grupos se crean automáticamente los cruces de todos contra todos; la franja amarilla de cada tabla muestra la cantidad por grupo. La programación corrida asigna turnos consecutivos y la opción por horario deja los turnos listos para ajustar desde Partidos.
 
-El árbitro puede marcar un encuentro como W. Para revertir su último cambio de marcador debe solicitarlo; el organizador lo confirma o rechaza desde la pestaña Partidos. Los perfiles desactivados se pueden reactivar en Cuentas de árbitros.
+El árbitro puede asignar un W y elegir cuál equipo gana; el partido queda finalizado y el ganador recibe los puntos máximos de clasificación, mientras el otro recibe 0. El sistema valida los puntos contra el objetivo del set: solo permite alargue con ventaja de dos cuando esa regla está activa. Los partidos de grupos muestran el nombre del grupo en la mesa arbitral y en los marcadores públicos. Para revertir el último cambio de marcador, el árbitro solicita confirmación al organizador desde Partidos. Los perfiles desactivados se pueden reactivar en Cuentas de árbitros.
 
 ## Tabla de posiciones
 
-La puntuación actual de partidos se conserva: una victoria suma 2 puntos; una derrota que llega al último set posible suma 1; una derrota antes de ese set suma 0. Al crear el torneo, el organizador ordena los criterios para clasificar: rendimiento (puntos de clasificación por partido jugado), coeficiente de sets o coeficiente de puntos anotados/recibidos. Los mismos criterios se usan para comparar posiciones entre grupos. La vista de posiciones conserva estadísticas y diseño móvil.
+Al crear el torneo, el organizador define cuántos puntos se asignan por set ganado y por set perdido. La tabla ordena por rendimiento (puntos), luego por coeficiente de puntos (cociente de tantos) y por coeficiente de sets; el organizador puede ajustar ese orden. En celular, cada equipo muestra sus partidos jugados enumerados y el resultado frente a cada rival; la tabla completa permanece en pantallas amplias.
 
 ## Llaves de eliminación
 
-En el panel del organizador abre **Llaves** cuando la fase de grupos de esa categoría esté completa. Cada partido debe tener sets registrados y un ganador; marcar en 0–0 un partido como finalizado no basta para avanzar. Elige cuántos equipos clasifican por grupo, ajusta el orden de los criterios para esa categoría y programa fecha, hora y cancha. La existencia de llaves en otra categoría no impide publicar grupos ni crear su cuadro. Para seis clasificados, los dos mejores primeros lugares reciben pase directo a semifinales.
+En el panel del organizador abre **Llaves** cuando la fase de grupos de esa categoría esté completa. Cada partido debe tener sets registrados y un ganador; marcar en 0–0 un partido como finalizado no basta para avanzar. Elige cuántos equipos clasifican por grupo, ajusta el orden de los criterios para esa categoría y programa fecha, hora y cancha. En Partidos del panel organizador puedes filtrar la programación por fase de grupos, octavos, cuartos, semifinales o final. La existencia de llaves en otra categoría no impide publicar grupos ni crear su cuadro. Para seis clasificados, los dos mejores primeros lugares reciben pase directo a semifinales.
 
 Los cruces se agregan a la programación y quedan disponibles para los árbitros. Antes de iniciar los partidos de una llave, el organizador puede reemplazar manualmente a los equipos clasificados y actualizar los cruces; también puede editar un cruce. Al finalizar cada partido, el ganador ocupa el siguiente lugar. El público y el organizador ven los encuentros organizados por etapa y categoría; al finalizar la final se destaca el campeón de esa categoría.
 

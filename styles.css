@@ -499,3 +499,23 @@ button,input,select{font:inherit}button{color:inherit}
 .tournament-calendar-panel{margin:0 0 16px}
 .tournament-calendar-panel .tournament-day-list{margin-top:10px}
 .tournament-calendar-panel .tournament-day-list .sidebar-intro{margin:0}
+
+
+/* Fases y resultados de grupo */
+.group-tag{display:inline-flex;align-items:center;border:1px solid var(--accent-line);border-radius:999px;padding:4px 7px;color:var(--accent);font:500 8px/1 var(--mono);white-space:nowrap}
+.ref-match-info{gap:8px;flex-wrap:wrap}
+.ref-phase-label{color:var(--accent);white-space:normal}
+.walkover-controls{margin-top:10px;padding:10px 12px;border:1px solid var(--line-soft);border-radius:var(--radius-sm);background:rgba(255,255,255,.02)}
+.walkover-controls .form-hint{margin:0 0 8px}
+.walkover-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.walkover-actions .button{width:100%;margin:0;justify-content:center}
+.walkover-actions .walkover-clear{grid-column:1/-1}
+.standings-mobile-results-heading{margin:9px 0 0;color:var(--muted);font:500 7px var(--mono);letter-spacing:.04em}
+@media(max-width:720px){
+  .standings-mobile-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:6px}
+  .standings-mobile-results span{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:4px;min-width:0;padding:5px;border:1px solid var(--line-soft);border-radius:5px;color:var(--muted);font:400 7px var(--mono)}
+  .standings-mobile-results small{color:var(--accent);font:500 7px var(--mono)}
+  .standings-mobile-results b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-2);font-weight:400}
+  .standings-mobile-results strong{color:var(--text);font-size:8px;font-weight:600}
+  .standings-mobile-results .standings-no-results{grid-column:1/-1;display:block}
+}

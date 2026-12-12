@@ -155,12 +155,17 @@
               </fieldset>
             </div>
             <fieldset class="setup-choice-group ranking-settings">
-              <legend>Reglas iniciales para ordenar los clasificados</legend>
-              <p class="form-hint">El orden se usa para calcular posiciones y preparar las llaves. Rendimiento = puntos de clasificación por partido; coeficiente de sets = sets ganados ÷ perdidos; coeficiente de puntos = puntos anotados ÷ recibidos.</p>
+              <legend>Puntos de clasificación por sets</legend>
+              <p class="form-hint">Se suman los puntos configurados por cada set ganado o perdido. En un W, el ganador recibe el máximo y el otro equipo 0.</p>
+              <div class="ranking-settings-grid"><label>Set ganado<input name="pointsPerSetWon" type="number" min="0" max="99" value="1" required /></label><label>Set perdido<input name="pointsPerSetLost" type="number" min="0" max="99" value="0" required /></label></div>
+            </fieldset>
+            <fieldset class="setup-choice-group ranking-settings">
+              <legend>Prioridades para ordenar las posiciones</legend>
+              <p class="form-hint">Rendimiento = puntos de clasificación por partido; cociente de tantos = puntos anotados ÷ recibidos; coeficiente de sets = sets ganados ÷ perdidos.</p>
               <div class="ranking-settings-grid">
-                <label>Prioridad 1<select name="rankingPriority1"><option value="performance" selected>Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
-                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Rendimiento</option><option value="sets" selected>Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
-                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points" selected>Coeficiente de puntos</option></select></label>
+                <label>Prioridad 1<select name="rankingPriority1"><option value="performance" selected>Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
+                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Rendimiento: puntos</option><option value="points" selected>Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
+                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets" selected>Coeficiente de sets</option></select></label>
                 <label>Clasifican por grupo<input name="qualifiersPerGroup" type="number" min="1" max="8" value="2" required /></label>
               </div>
             </fieldset>
@@ -185,7 +190,7 @@
             <div id="admin-tournament-day-list" class="tournament-day-list" aria-live="polite"></div>
           </div>
           <div class="admin-columns">
-            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">JORNADA</p><h2>Partidos programados</h2></div><label class="schedule-category-filter">Categoría<select id="admin-schedule-category"><option value="all">Todas</option></select></label></div><div id="admin-match-list" class="admin-match-list"></div></div>
+            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">JORNADA</p><h2>Partidos programados</h2></div><label class="schedule-category-filter">Categoría<select id="admin-schedule-category"><option value="all">Todas</option></select></label><label class="schedule-category-filter">Fase<select id="admin-schedule-round"><option value="all">Todas las fases</option><option value="group">Fase de grupos</option><option value="round_of_16">Octavos</option><option value="quarterfinal">Cuartos</option><option value="semifinal">Semifinales</option><option value="final">Final</option></select></label></div><div id="admin-match-list" class="admin-match-list"></div></div>
             <form id="add-match-form" class="panel add-form">
               <p class="eyebrow">NUEVO ENCUENTRO</p><h2>Agregar partido</h2>
               <label>Categoría<select name="category" required></select></label>
@@ -245,15 +250,15 @@
               <label>Categoría<select name="category" id="bracket-category" required></select></label>
               <label>Clasifican por grupo<input name="qualifiersPerGroup" type="number" min="1" max="8" value="2" required /></label>
               <div class="ranking-settings-grid bracket-ranking-settings">
-                <label>Prioridad 1<select name="rankingPriority1"><option value="performance">Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
-                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
-                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Rendimiento</option><option value="sets">Coeficiente de sets</option><option value="points">Coeficiente de puntos</option></select></label>
+                <label>Prioridad 1<select name="rankingPriority1"><option value="performance">Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
+                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
+                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
               </div>
               <label>Fecha<select name="date" id="bracket-date" required></select></label>
               <label>Hora del primer partido<input name="time" type="time" value="09:00" required /></label>
               <label>Cancha<input name="court" maxlength="45" value="Por definir" required autocomplete="off" /></label>
               <label>Duración estimada (minutos)<input name="durationMinutes" type="number" min="15" max="600" value="120" required /></label>
-              <p class="form-hint">Puedes ajustar el orden para esta categoría. El sistema compara rendimiento, sets y puntos usando el orden seleccionado. Los dos mejores primeros lugares reciben pase directo cuando el cuadro es de seis equipos.</p>
+              <p class="form-hint">Puedes ajustar el orden para esta categoría. El sistema compara rendimiento, cociente de tantos y coeficiente de sets usando el orden seleccionado. Los dos mejores primeros lugares reciben pase directo cuando el cuadro es de seis equipos.</p>
               <button class="button button-primary form-submit" type="submit">Crear o reemplazar llaves</button>
             </form>
             <section class="panel bracket-admin-panel">

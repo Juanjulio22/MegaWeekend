@@ -40,9 +40,9 @@ const scoreRequestsInProgress = new Set();
 const failedAttempts = new Map();
 const organizerEmailChallenges = new Map();
 const organizerCodeRequests = new Map();
-const DEFAULT_RANKING_CRITERIA = ['performance', 'sets', 'points'];
+const DEFAULT_RANKING_CRITERIA = ['performance', 'points', 'sets'];
 const VALID_RANKING_CRITERIA = new Set(DEFAULT_RANKING_CRITERIA);
-let data = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25], bracketSettings: { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA } } };
+let data = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25], pointsPerSetWon: 1, pointsPerSetLost: 0, bracketSettings: { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA } } };
 const testUsers = { admin: null, referee: null };
 
 async function hashPassword(password, salt = crypto.randomBytes(16)) {
@@ -116,7 +116,8 @@ async function readTournamentData(connection = pool) {
     `SELECT name, setup_complete AS setupComplete, selected_branches AS branches,
             age_categories AS ageCategories, tournament_days AS days, sets_count AS setsCount,
             schedule_mode AS scheduleMode, home_and_away AS homeAndAway, sudden_death AS suddenDeath,
-            bracket_settings AS bracketSettings,
+            bracket_settings AS bracketSettings, points_per_set_won AS pointsPerSetWon,
+            points_per_set_lost AS pointsPerSetLost,
             points_set_1 AS pointsSet1, points_set_2 AS pointsSet2, points_set_3 AS pointsSet3,
             points_set_4 AS pointsSet4, points_set_5 AS pointsSet5
        FROM tournaments WHERE id = ?`, [TOURNAMENT_ID]
@@ -125,6 +126,7 @@ async function readTournamentData(connection = pool) {
     branches: jsonIds(tournament?.branches), ageCategories: jsonIds(tournament?.ageCategories),
     days: jsonIds(tournament?.days), setsCount: Number(tournament?.setsCount || 3),
     scheduleMode: tournament?.scheduleMode || 'continuous', homeAndAway: Boolean(tournament?.homeAndAway), suddenDeath: Boolean(tournament?.suddenDeath),
+    pointsPerSetWon: Number(tournament?.pointsPerSetWon ?? 1), pointsPerSetLost: Number(tournament?.pointsPerSetLost ?? 0),
     pointsPerSet: [Number(tournament?.pointsSet1 || 25), Number(tournament?.pointsSet2 || 25), Number(tournament?.pointsSet3 || 15), Number(tournament?.pointsSet4 || 25), Number(tournament?.pointsSet5 || 25)],
     bracketSettings: normalizeBracketSettings(tournament?.bracketSettings)
   };
@@ -139,7 +141,8 @@ async function readTournamentData(connection = pool) {
     `SELECT m.id, m.team_a_id AS teamA, m.team_b_id AS teamB, m.court,
             ta.category, DATE_FORMAT(m.scheduled_date, '%Y-%m-%d') AS matchDate,
             TIME_FORMAT(m.scheduled_time, '%H:%i') AS matchTime, m.status,
-            m.status_override AS statusOverride, m.sudden_death AS suddenDeath, m.is_walkover AS isWalkover, m.round, m.duration_minutes AS durationMinutes,
+            m.status_override AS statusOverride, m.sudden_death AS suddenDeath, m.is_walkover AS isWalkover,
+             m.walkover_winner_team_id AS walkoverWinnerTeamId, m.round, m.duration_minutes AS durationMinutes,
             m.sets_count AS setsCount, m.points_set_1 AS pointsSet1, m.points_set_2 AS pointsSet2,
             m.points_set_3 AS pointsSet3, m.points_set_4 AS pointsSet4, m.points_set_5 AS pointsSet5
        FROM matches m
@@ -211,7 +214,7 @@ async function readTournamentData(connection = pool) {
     matches: matchRows.map(match => ({
       id: String(match.id), teamA: String(match.teamA), teamB: String(match.teamB),
       category: match.category, court: match.court, date: match.matchDate || '', time: match.matchTime,
-      status: match.status, statusOverride: Boolean(match.statusOverride), suddenDeath: Boolean(match.suddenDeath), isWalkover: Boolean(match.isWalkover), round: match.round,
+      status: match.status, statusOverride: Boolean(match.statusOverride), suddenDeath: Boolean(match.suddenDeath), isWalkover: Boolean(match.isWalkover), walkoverWinnerTeamId: String(match.walkoverWinnerTeamId || ''), round: match.round,
       durationMinutes: Number(match.durationMinutes),
       setsCount: Number(match.setsCount || 3),
       pointsPerSet: [Number(match.pointsSet1), Number(match.pointsSet2), Number(match.pointsSet3), Number(match.pointsSet4 || 25), Number(match.pointsSet5 || 25)],
@@ -262,22 +265,38 @@ function compareRankingRows(a, b, criteria = DEFAULT_RANKING_CRITERIA) {
 }
 
 function groupTable(group, criteria = DEFAULT_RANKING_CRITERIA) {
-  const ids = new Set(group.teams.map(team => team.id));
-  const rows = new Map(group.teams.map(team => [team.id, { ...team, played: 0, wins: 0, losses: 0, points: 0, setsWon: 0, setsLost: 0, ralliesWon: 0, ralliesLost: 0 }]));
-  for (const match of data.matches.filter(item => item.round === 'group' && item.category === group.category
-    && item.status === 'final' && item.sets?.length && ids.has(item.teamA) && ids.has(item.teamB))) {
-    const a = rows.get(match.teamA), b = rows.get(match.teamB);
+  const ids = new Set(group.teams.map(team => String(team.id)));
+  const rows = new Map(group.teams.map(team => [String(team.id), { ...team, played: 0, wins: 0, losses: 0, points: 0, setsWon: 0, setsLost: 0, ralliesWon: 0, ralliesLost: 0 }]));
+  const pointsPerSetWon = Number(data.tournamentSettings?.pointsPerSetWon ?? 1);
+  const pointsPerSetLost = Number(data.tournamentSettings?.pointsPerSetLost ?? 0);
+  const matches = data.matches.filter(item => item.round === 'group' && item.category === group.category
+    && item.status === 'final' && ids.has(String(item.teamA)) && ids.has(String(item.teamB))
+    && (item.isWalkover ? Boolean(item.walkoverWinnerTeamId) : item.sets?.length));
+  for (const match of matches) {
+    const a = rows.get(String(match.teamA)), b = rows.get(String(match.teamB));
+    if (!a || !b) continue;
+    a.played++; b.played++;
+    if (match.isWalkover) {
+      const winnerId = String(match.walkoverWinnerTeamId);
+      const winner = winnerId === String(match.teamA) ? a : winnerId === String(match.teamB) ? b : null;
+      if (!winner) continue;
+      const loser = winner === a ? b : a;
+      const requiredSets = Math.floor(Number(match.setsCount || 3) / 2) + 1;
+      winner.wins++; loser.losses++;
+      winner.points += requiredSets * pointsPerSetWon + (requiredSets - 1) * pointsPerSetLost;
+      continue;
+    }
     const wonA = match.sets.filter(set => Number(set[0]) > Number(set[1])).length;
     const wonB = match.sets.filter(set => Number(set[1]) > Number(set[0])).length;
     if (wonA === wonB) continue;
     const ralliesA = match.sets.reduce((sum, set) => sum + Number(set[0]), 0);
     const ralliesB = match.sets.reduce((sum, set) => sum + Number(set[1]), 0);
-    const finalSetLoss = match.sets.length === Number(match.setsCount || 3) && Math.min(wonA, wonB) > 0;
-    for (const row of [a, b]) row.played++;
     a.setsWon += wonA; a.setsLost += wonB; b.setsWon += wonB; b.setsLost += wonA;
     a.ralliesWon += ralliesA; a.ralliesLost += ralliesB; b.ralliesWon += ralliesB; b.ralliesLost += ralliesA;
-    if (wonA > wonB) { a.wins++; a.points += 2; b.losses++; if (finalSetLoss) b.points++; }
-    else { b.wins++; b.points += 2; a.losses++; if (finalSetLoss) a.points++; }
+    a.points += wonA * pointsPerSetWon + wonB * pointsPerSetLost;
+    b.points += wonB * pointsPerSetWon + wonA * pointsPerSetLost;
+    if (wonA > wonB) { a.wins++; b.losses++; }
+    else { b.wins++; a.losses++; }
   }
   return [...rows.values()].sort((a, b) => compareRankingRows(a, b, criteria));
 }
@@ -306,18 +325,20 @@ function bracketRoundLabel(key) {
 
 function groupStageIsComplete(category, groups) {
   const hasWinnerResult = match => {
-    if (match.status !== 'final' || !Array.isArray(match.sets) || !match.sets.length) return false;
+    if (match.status !== 'final') return false;
+    if (match.isWalkover) return [String(match.teamA), String(match.teamB)].includes(String(match.walkoverWinnerTeamId || ''));
+    if (!Array.isArray(match.sets) || !match.sets.length) return false;
     const winsA = match.sets.filter(set => Number(set[0]) > Number(set[1])).length;
     const winsB = match.sets.filter(set => Number(set[1]) > Number(set[0])).length;
     return winsA !== winsB;
   };
   for (const group of groups) {
     if (group.teams.length < 2) return false;
-    const ids = group.teams.map(team => team.id);
+    const ids = group.teams.map(team => String(team.id));
     for (let left = 0; left < ids.length; left++) {
       for (let right = left + 1; right < ids.length; right++) {
         const complete = data.matches.some(item => item.round === 'group' && item.category === category && hasWinnerResult(item)
-          && ((item.teamA === ids[left] && item.teamB === ids[right]) || (item.teamA === ids[right] && item.teamB === ids[left])));
+          && ((String(item.teamA) === ids[left] && String(item.teamB) === ids[right]) || (String(item.teamA) === ids[right] && String(item.teamB) === ids[left])));
         if (!complete) return false;
       }
     }
@@ -461,13 +482,19 @@ async function advanceBracketMatch(matchId) {
       if (!bracket) continue;
       const node = bracket.rounds.flatMap(round => round.matches).find(item => item.matchId === String(matchId));
       if (!node) continue;
-      const [matches] = await connection.execute('SELECT status, team_a_id AS teamA, team_b_id AS teamB FROM matches WHERE id = ? AND tournament_id = ?', [matchId, TOURNAMENT_ID]);
+      const [matches] = await connection.execute('SELECT status, team_a_id AS teamA, team_b_id AS teamB, is_walkover AS isWalkover, walkover_winner_team_id AS walkoverWinnerTeamId FROM matches WHERE id = ? AND tournament_id = ?', [matchId, TOURNAMENT_ID]);
       if (matches[0]?.status !== 'final') continue;
-      const [setRows] = await connection.execute('SELECT points_a, points_b FROM match_sets WHERE match_id = ? ORDER BY set_number', [matchId]);
-      const wonA = setRows.filter(set => Number(set.points_a) > Number(set.points_b)).length;
-      const wonB = setRows.filter(set => Number(set.points_b) > Number(set.points_a)).length;
-      if (wonA === wonB) continue;
-      node.winnerTeamId ||= String(wonA > wonB ? matches[0].teamA : matches[0].teamB);
+      let winnerTeamId = '';
+      if (matches[0].isWalkover) winnerTeamId = String(matches[0].walkoverWinnerTeamId || '');
+      else {
+        const [setRows] = await connection.execute('SELECT points_a, points_b FROM match_sets WHERE match_id = ? ORDER BY set_number', [matchId]);
+        const wonA = setRows.filter(set => Number(set.points_a) > Number(set.points_b)).length;
+        const wonB = setRows.filter(set => Number(set.points_b) > Number(set.points_a)).length;
+        if (wonA !== wonB) winnerTeamId = String(wonA > wonB ? matches[0].teamA : matches[0].teamB);
+      }
+      if (!winnerTeamId || ![String(matches[0].teamA), String(matches[0].teamB)].includes(winnerTeamId)) continue;
+      if (node.winnerTeamId === winnerTeamId) continue;
+      node.winnerTeamId = winnerTeamId;
       if (node.nextMatchId) {
         const next = bracket.rounds.flatMap(round => round.matches).find(item => item.id === node.nextMatchId);
         if (next) next[`team${node.nextSlot}`] = node.winnerTeamId;
@@ -870,6 +897,7 @@ function validateData(candidate) {
     if (!['live', 'scheduled', 'final'].includes(match.status)) return 'El estado de un partido no es válido.';
     if (match.statusOverride !== undefined && typeof match.statusOverride !== 'boolean') return 'El modo de estado de un partido no es válido.';
     if (!['group', 'play_in', 'round_of_32', 'round_of_16', 'quarterfinal', 'semifinal', 'third_place', 'final'].includes(match.round || 'group')) return 'La etapa de un partido no es válida.';
+    if (match.isWalkover && ![String(match.teamA), String(match.teamB)].includes(String(match.walkoverWinnerTeamId || ''))) return 'Un partido marcado W debe identificar al equipo ganador.';
     if (match.durationMinutes !== undefined && (!Number.isInteger(Number(match.durationMinutes)) || Number(match.durationMinutes) < 15 || Number(match.durationMinutes) > 600)) return 'La duración automática debe estar entre 15 y 600 minutos.';
     const tournamentDays = data.tournamentSettings?.days || [];
     if (!tournamentDays.includes(match.date)) return 'La fecha del partido debe ser uno de los días configurados para el torneo.';
@@ -900,12 +928,18 @@ function handleEvents(request, response) {
   request.on('close', () => { clearInterval(heartbeat); subscribers.delete(response); });
 }
 
+function validSetScore(pointsA, pointsB, target, suddenDeath) {
+  const high = Math.max(pointsA, pointsB), low = Math.min(pointsA, pointsB);
+  if (suddenDeath) return high < target || (high === target && low < target);
+  return high <= target || (high > target && low >= target - 1 && high - low <= 2);
+}
+
 async function recordPoint(matchId, side, refereeUserId, action = 'add', manualScore = null) {
   if (!['add', 'subtract', 'undo', 'manual'].includes(action)) return { status: 400, error: 'La acción de marcador no es válida.' };
   if (action !== 'undo' && action !== 'manual' && !Number.isInteger(side)) return { status: 400, error: 'El equipo seleccionado no es válido.' };
   if (action !== 'undo' && action !== 'manual' && side !== 0 && side !== 1) return { status: 400, error: 'El equipo seleccionado no es válido.' };
-  if (action === 'manual' && (!manualScore || !Number.isInteger(manualScore.pointsA) || !Number.isInteger(manualScore.pointsB) || manualScore.pointsA < 0 || manualScore.pointsB < 0 || manualScore.pointsA > 999 || manualScore.pointsB > 999)) {
-    return { status: 400, error: 'Escribe puntos enteros entre 0 y 999 para ambos equipos.' };
+  if (action === 'manual' && (!manualScore || !Number.isInteger(manualScore.pointsA) || !Number.isInteger(manualScore.pointsB) || manualScore.pointsA < 0 || manualScore.pointsB < 0 || manualScore.pointsA > 99 || manualScore.pointsB > 99)) {
+    return { status: 400, error: 'Escribe puntos enteros entre 0 y 99 para ambos equipos.' };
   }
   const connection = await pool.getConnection();
   let transactionOpen = false;
@@ -977,12 +1011,11 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
     const current = [Number(setRows.at(-1).points_a), Number(setRows.at(-1).points_b)];
     if (action === 'manual') {
       const target = Number(match[`pointsSet${setNumber}`] || (setNumber === 3 ? 15 : 25));
-      const high = Math.max(manualScore.pointsA, manualScore.pointsB);
-      const low = Math.min(manualScore.pointsA, manualScore.pointsB);
-      const difference = high - low;
-      if (!match.suddenDeath && high > target && difference >= 2 && (difference !== 2 || low < target - 1)) {
+      if (!validSetScore(manualScore.pointsA, manualScore.pointsB, target, Boolean(match.suddenDeath))) {
         await connection.rollback(); transactionOpen = false;
-        return { status: 409, error: `Ese marcador no es válido: con objetivo de ${target}, el set habría terminado antes. Al superar el objetivo, solo continúa desde un desempate y se gana por 2.` };
+        return { status: 409, error: match.suddenDeath
+          ? `Con punto muerte no se puede superar el objetivo de ${target} puntos.`
+          : `Con objetivo de ${target}, solo se permite alargue desde ${target - 1} y se gana con diferencia de 2.` };
       }
     }
     let eventSide = side === 1 ? 'B' : 'A';
@@ -1021,8 +1054,15 @@ async function recordPoint(matchId, side, refereeUserId, action = 'add', manualS
         }
       }
     } else {
-      current[side]++;
       const target = Number(match[`pointsSet${setNumber}`] || (setNumber === 3 ? 15 : 25));
+      const proposed = [...current]; proposed[side]++;
+      if (!validSetScore(proposed[0], proposed[1], target, Boolean(match.suddenDeath))) {
+        await connection.rollback(); transactionOpen = false;
+        return { status: 409, error: match.suddenDeath
+          ? `Con punto muerte no se puede superar el objetivo de ${target} puntos.`
+          : `Ese punto supera el marcador válido para el objetivo de ${target}. El alargue solo permite terminar con 2 de diferencia.` };
+      }
+      current[side]++;
       const setWon = current[side] >= target && (match.suddenDeath || current[side] - current[1 - side] >= 2);
       if (setWon) {
         const previousSetWins = setRows.slice(0, -1).reduce((wins, row) => {
@@ -1419,6 +1459,8 @@ async function createTournament(body) {
   const days = normalizeTournamentDays(body?.days).sort();
   const setsCount = Number(body?.setsCount);
   const pointsPerSet = Array.isArray(body?.pointsPerSet) ? body.pointsPerSet.map(Number) : [];
+  const pointsPerSetWon = body?.pointsPerSetWon === undefined ? 1 : Number(body.pointsPerSetWon);
+  const pointsPerSetLost = body?.pointsPerSetLost === undefined ? 0 : Number(body.pointsPerSetLost);
   const bracketSettingsInput = body?.bracketSettings && typeof body.bracketSettings === 'object' ? body.bracketSettings : {};
   const scheduleMode = ['continuous', 'by_time'].includes(body?.scheduleMode) ? body.scheduleMode : 'continuous';
   const homeAndAway = Boolean(body?.homeAndAway);
@@ -1431,13 +1473,14 @@ async function createTournament(body) {
   if (!days.length || days.length > 100 || days.some(day => !isCalendarDate(day))) return { status: 400, error: 'Agrega al menos una fecha válida para el torneo.' };
   if (![1, 3, 5].includes(setsCount)) return { status: 400, error: 'El formato disponible es de 1, 3 o 5 sets.' };
   if (pointsPerSet.length !== setsCount || pointsPerSet.some(points => !Number.isInteger(points) || points < 1 || points > 97)) return { status: 400, error: 'Indica entre 1 y 97 puntos para cada set seleccionado.' };
+  if (![pointsPerSetWon, pointsPerSetLost].every(points => Number.isInteger(points) && points >= 0 && points <= 99)) return { status: 400, error: 'Los puntos por set ganado y perdido deben ser enteros entre 0 y 99.' };
   if (!Number.isInteger(qualifiersPerGroup) || qualifiersPerGroup < 1 || qualifiersPerGroup > 8) return { status: 400, error: 'Elige entre 1 y 8 equipos clasificados por grupo.' };
   if (bracketSettingsInput.rankingCriteria !== undefined
     && (!Array.isArray(bracketSettingsInput.rankingCriteria)
       || bracketSettingsInput.rankingCriteria.length !== DEFAULT_RANKING_CRITERIA.length
       || new Set(bracketSettingsInput.rankingCriteria.map(String)).size !== DEFAULT_RANKING_CRITERIA.length
       || bracketSettingsInput.rankingCriteria.some(criterion => !VALID_RANKING_CRITERIA.has(String(criterion))))) {
-    return { status: 400, error: 'Elige una sola vez cada criterio: rendimiento, sets y puntos.' };
+    return { status: 400, error: 'Elige una sola vez cada criterio: rendimiento, cociente de tantos y coeficiente de sets.' };
   }
   const targets = [25, 25, 15, 25, 25].map((fallback, index) => pointsPerSet[index] ?? fallback);
   const slugBase = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 98) || 'torneo';
@@ -1446,10 +1489,10 @@ async function createTournament(body) {
     await connection.beginTransaction();
     await connection.execute(
       `UPDATE tournaments SET name = ?, slug = ?, setup_complete = TRUE,
-         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, schedule_mode = ?, home_and_away = ?, sudden_death = ?, sets_count = ?,
+         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, points_per_set_won = ?, points_per_set_lost = ?, schedule_mode = ?, home_and_away = ?, sudden_death = ?, sets_count = ?,
          points_set_1 = ?, points_set_2 = ?, points_set_3 = ?, points_set_4 = ?, points_set_5 = ?, status = 'active'
        WHERE id = ?`,
-      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), scheduleMode, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
+      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), pointsPerSetWon, pointsPerSetLost, scheduleMode, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
     );
     await connection.commit();
     data = await readTournamentData();
@@ -1478,9 +1521,9 @@ async function resetTournament() {
       `UPDATE tournaments SET name = 'Torneo pendiente', slug = ?, description = NULL, setup_complete = FALSE,
          selected_branches = NULL, age_categories = NULL, tournament_days = NULL, schedule_mode = 'continuous',
          home_and_away = FALSE, sudden_death = FALSE, sets_count = 3,
-         bracket_settings = JSON_OBJECT('qualifiersPerGroup', 2, 'rankingCriteria', JSON_ARRAY('performance', 'sets', 'points')),
+         bracket_settings = JSON_OBJECT('qualifiersPerGroup', 2, 'rankingCriteria', JSON_ARRAY('performance', 'points', 'sets')),
          points_set_1 = 25, points_set_2 = 25, points_set_3 = 15, points_set_4 = 25, points_set_5 = 25,
-         status = 'planned' WHERE id = ?`, [`torneo-pendiente-${TOURNAMENT_ID}`, TOURNAMENT_ID]
+         points_per_set_won = 1, points_per_set_lost = 0, status = 'planned' WHERE id = ?`, [`torneo-pendiente-${TOURNAMENT_ID}`, TOURNAMENT_ID]
     );
     await connection.commit();
     for (const [token, session] of sessions) if (session.role === 'referee') sessions.delete(token);
@@ -1508,7 +1551,7 @@ async function generateBracketForCategory(body) {
       || body.rankingCriteria.length !== DEFAULT_RANKING_CRITERIA.length
       || new Set(body.rankingCriteria.map(String)).size !== DEFAULT_RANKING_CRITERIA.length
       || body.rankingCriteria.some(criterion => !VALID_RANKING_CRITERIA.has(String(criterion))))) {
-    return { status: 400, error: 'Elige una sola vez cada criterio: rendimiento, sets y puntos.' };
+    return { status: 400, error: 'Elige una sola vez cada criterio: rendimiento, cociente de tantos y coeficiente de sets.' };
   }
   const date = String(body.date || '');
   const time = String(body.time || '');
@@ -2137,12 +2180,74 @@ async function handleAPI(request, response, url) {
     }
     scoreRequestsInProgress.add(matchId);
     try {
-      if (body.action === 'walkover') {
-        const [[match]] = await pool.execute('SELECT id FROM matches WHERE id = ? AND tournament_id = ? LIMIT 1', [matchId, TOURNAMENT_ID]);
-        if (!match) return sendJSON(response, 404, { error: 'No se encontró el partido.' });
-        await pool.execute('UPDATE matches SET is_walkover = NOT is_walkover WHERE id = ? AND tournament_id = ?', [matchId, TOURNAMENT_ID]);
-        data = await readTournamentData();
+      if (body.action === 'walkover' || body.action === 'walkover-clear') {
+        const connection = await pool.getConnection();
+        let round = '';
+        try {
+          await connection.beginTransaction();
+          const [rows] = await connection.execute(
+            'SELECT id, team_a_id AS teamA, team_b_id AS teamB, round, category, is_walkover AS isWalkover, walkover_winner_team_id AS walkoverWinnerTeamId FROM matches WHERE id = ? AND tournament_id = ? FOR UPDATE',
+            [matchId, TOURNAMENT_ID]
+          );
+          const match = rows[0];
+          if (!match) { await connection.rollback(); return sendJSON(response, 404, { error: 'No se encontró el partido.' }); }
+          round = match.round;
+          if (body.action === 'walkover-clear') {
+            if (!match.isWalkover || round !== 'group') {
+              await connection.rollback();
+              return sendJSON(response, 409, { error: 'Solo puedes quitar una marca W de grupos; revisa las llaves si el resultado ya avanzó.' });
+            }
+            await connection.execute(
+              'UPDATE matches SET is_walkover = FALSE, walkover_winner_team_id = NULL, status = ?, status_override = FALSE WHERE id = ? AND tournament_id = ?',
+              ['scheduled', matchId, TOURNAMENT_ID]
+            );
+          } else {
+            const winnerTeamId = String(body.winnerTeamId || '');
+            if (![String(match.teamA), String(match.teamB)].includes(winnerTeamId)) {
+              await connection.rollback();
+              return sendJSON(response, 400, { error: 'Selecciona cuál de los dos equipos ganó por W.' });
+            }
+            if (match.isWalkover && String(match.walkoverWinnerTeamId || '') !== winnerTeamId && round !== 'group') {
+              const [bracketRows] = await connection.execute(
+                'SELECT bracket_json AS bracketJson FROM tournament_brackets WHERE tournament_id = ? AND category = ? FOR UPDATE',
+                [TOURNAMENT_ID, match.category]
+              );
+              const bracket = parseBracketJSON(bracketRows[0]?.bracketJson);
+              const node = bracket?.rounds.flatMap(item => item.matches).find(item => item.matchId === String(matchId));
+              const nextMatch = node?.nextMatchId
+                ? bracket.rounds.flatMap(item => item.matches).find(item => item.id === node.nextMatchId) : null;
+              if (nextMatch?.matchId) {
+                const [[future]] = await connection.execute(
+                  'SELECT status, (SELECT COUNT(*) FROM match_sets WHERE match_id = matches.id) AS setCount FROM matches WHERE id = ? AND tournament_id = ? FOR UPDATE',
+                  [nextMatch.matchId, TOURNAMENT_ID]
+                );
+                if (future && (future.status !== 'scheduled' || Number(future.setCount) > 0)) {
+                  await connection.rollback();
+                  return sendJSON(response, 409, { error: 'No se puede cambiar el ganador por W porque el siguiente partido ya comenzó.' });
+                }
+              }
+            }
+            if (!match.isWalkover) {
+              const [[scoreRows]] = await connection.execute('SELECT COUNT(*) AS total FROM match_sets WHERE match_id = ?', [matchId]);
+              if (Number(scoreRows.total)) {
+                await connection.rollback();
+                return sendJSON(response, 409, { error: 'No se puede asignar W después de iniciar el marcador.' });
+              }
+            }
+            await connection.execute(
+              'UPDATE matches SET is_walkover = TRUE, walkover_winner_team_id = ?, status = ?, status_override = TRUE WHERE id = ? AND tournament_id = ?',
+              [winnerTeamId, 'final', matchId, TOURNAMENT_ID]
+            );
+          }
+          await connection.commit();
+        } catch (error) {
+          await connection.rollback();
+          throw error;
+        } finally { connection.release(); }
+        const bracketChanged = body.action === 'walkover' && round !== 'group' ? await advanceBracketMatch(matchId) : false;
+        if (!bracketChanged) data = await readTournamentData();
         publish();
+        if (body.action === 'walkover') setImmediate(() => notifyOrganizerMatchFinished(matchId).catch(error => console.error(`No se pudo preparar el aviso del partido ${matchId}: ${error.message}`)));
         return sendJSON(response, 200, { data });
       }
       await refreshAutomaticMatchStatus(matchId);

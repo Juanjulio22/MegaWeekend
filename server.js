@@ -21,8 +21,15 @@ const LOCAL_TEST_MODE = process.env.TEST_MODE === '1'
   && process.env.NODE_ENV !== 'production'
   && ['127.0.0.1', 'localhost', '::1'].includes(TEST_MODE_HOST)
   && ['127.0.0.1', 'localhost', '::1'].includes(TEST_MODE_DB_HOST);
+const mysqlHost = process.env.MYSQL_HOST || '127.0.0.1';
+const localMySQLHosts = new Set(['127.0.0.1', 'localhost', '::1']);
+const mysqlSslOverride = process.env.MYSQL_SSL?.trim().toLowerCase();
+const mysqlSslEnabled = mysqlSslOverride === 'true'
+  || (mysqlSslOverride !== 'false' && !localMySQLHosts.has(mysqlHost.trim().toLowerCase()));
+const mysqlSslCA = process.env.MYSQL_SSL_CA?.replace(/\\n/g, '\n').trim();
+const mysqlSsl = mysqlSslEnabled ? (mysqlSslCA ? { ca: mysqlSslCA } : {}) : undefined;
 const pool = mysql.createPool({
-  host: process.env.MYSQL_HOST || '127.0.0.1',
+  host: mysqlHost,
   port: Number(process.env.MYSQL_PORT || 3306),
   user: process.env.MYSQL_USER,
   password: process.env.MYSQL_PASSWORD,
@@ -32,7 +39,8 @@ const pool = mysql.createPool({
   connectionLimit: Number(process.env.MYSQL_CONNECTION_LIMIT || 15),
   queueLimit: 0,
   charset: 'utf8mb4',
-  dateStrings: true
+  dateStrings: true,
+  ssl: mysqlSsl
 });
 const sessions = new Map();
 const subscribers = new Set();

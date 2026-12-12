@@ -78,6 +78,8 @@ En el panel del organizador, **Eliminar torneo** pide confirmación y borra los 
 ## Variables de entorno
 
 - `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`: conexión a MySQL.
+- `MYSQL_SSL`: TLS se activa por defecto para hosts MySQL remotos; usa `false` solo si el proveedor documenta que no admite TLS.
+- `MYSQL_SSL_CA`: certificado CA PEM opcional del proveedor de base de datos; puedes pegarlo con saltos de línea o como `\\n`. La verificación del certificado permanece activa.
 - `ORGANIZER_USER`, `ORGANIZER_PASSWORD`: credenciales de la primera cuenta de organización.
 - `REFEREE_INVITE_CODE`: código privado para registrar árbitros.
 - `TOURNAMENT_ID`: torneo atendido por esta instancia; por defecto es `1`.

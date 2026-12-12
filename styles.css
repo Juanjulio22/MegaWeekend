@@ -350,7 +350,7 @@ button,input,select{font:inherit}button{color:inherit}
 .bracket-qualifier-form{display:grid;gap:12px;margin:8px 0 18px;padding:14px;border:1px solid var(--line-soft);border-radius:10px;background:rgba(0,0,0,.14)}
 .bracket-qualifier-form h4{margin:0;color:var(--text);font:600 12px var(--display)}
 .bracket-qualifier-form p{margin:5px 0 0;color:var(--muted);font-size:9px;line-height:1.5}
-.bracket-qualifier-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.bracket-qualifier-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 .bracket-qualifier-grid label{display:grid;gap:5px;color:var(--muted);font-size:8px}
 .bracket-qualifier-grid select{width:100%;min-width:0;padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--field);color:var(--text);font-size:9px}
 .bracket-qualifier-form button{justify-self:start}
@@ -519,3 +519,13 @@ button,input,select{font:inherit}button{color:inherit}
   .standings-mobile-results strong{color:var(--text);font-size:8px;font-weight:600}
   .standings-mobile-results .standings-no-results{grid-column:1/-1;display:block}
 }
+
+/* Ajustes solicitados: tabla móvil, contadores y llave eliminatoria */
+.ref-match-list-heading #ref-match-count{display:flex;align-items:center;gap:5px}
+.ref-match-list-heading #ref-live-match-count{color:var(--live)}
+.bracket-tree .bracket-round{display:flex;flex-direction:column}
+.bracket-tree .bracket-round>h3{display:flex;align-items:flex-end;min-height:24px}
+.bracket-tree .bracket-round-matches{display:flex;flex:1;flex-direction:column;justify-content:space-around;gap:12px;min-height:0}
+.bracket-tree .bracket-match-card{position:relative}
+.bracket-tree .bracket-round:not(:last-child) .bracket-match-card::after{content:"";position:absolute;top:50%;right:-15px;width:15px;border-top:1px solid var(--accent-line);pointer-events:none}
+.bracket-tree .bracket-round:not(:first-child) .bracket-match-card::before{content:"";position:absolute;left:-15px;top:-50%;bottom:-50%;width:15px;background:linear-gradient(var(--accent-line),var(--accent-line)) right top/1px 100% no-repeat,linear-gradient(var(--accent-line),var(--accent-line)) left center/100% 1px no-repeat;pointer-events:none}

@@ -1,6 +1,6 @@
 (function () {
   const DEFAULT_RANKING_CRITERIA = ['performance', 'points', 'sets'];
-  const RANKING_LABELS = { performance: 'Rendimiento: puntos', points: 'Coeficiente de puntos: cociente de tantos', sets: 'Coeficiente de sets' };
+  const RANKING_LABELS = { performance: 'Puntos', points: 'Cociente de tantos', sets: 'Coeficiente de sets' };
   const ROUND_ORDER = ['group', 'play_in', 'round_of_32', 'round_of_16', 'quarterfinal', 'semifinal', 'third_place', 'final'];
   const initialData = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25], pointsPerSetWon: 1, pointsPerSetLost: 0, bracketSettings: { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA } } };
 
@@ -313,7 +313,7 @@
     return `<div class="standings-wrap"><h4>Tabla de posiciones</h4>
       <div class="standings-table-scroll standings-desktop"><table class="standings-table"><thead><tr><th>Pos.</th><th>Equipo</th><th>PJ</th><th>PG</th><th>PP</th><th>Pts</th><th>Sets +/−</th><th>Coef. sets</th><th>Puntos +/−</th><th>Coef. puntos</th>${resultColumns.map(line => `<th>${line}</th>`).join('')}</tr></thead>
       <tbody>${standings.map((row, index) => `<tr><td>${index + 1}</td><th scope="row">${escapeHTML(row.name)}</th><td>${row.played}</td><td>${row.wins}</td><td>${row.losses}</td><td><strong>${row.points}</strong></td><td>${row.setsWon}/${row.setsLost}</td><td>${coefficient(row.setsWon, row.setsLost, row.played)}</td><td>${row.ralliesWon}/${row.ralliesLost}</td><td>${coefficient(row.ralliesWon, row.ralliesLost, row.played)}</td>${resultColumns.map(line => `<td>${row.scorelines[line] || 0}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-      <div class="standings-mobile-list">${standings.map((row, index) => `<article class="standings-mobile-card"><div class="standings-mobile-head"><span class="standings-rank">${index + 1}</span><strong>${escapeHTML(row.name)}</strong><b class="standings-points">${row.points}<small>PTS</small></b></div><p class="standings-mobile-results-heading">Partidos jugados · ${row.played}</p><div class="standings-mobile-results">${row.matchResults.map((result, matchIndex) => `<span><small>${matchIndex + 1}</small><b>vs ${escapeHTML(result.opponent)}</b><strong>${escapeHTML(result.score)}</strong></span>`).join('') || '<span class="standings-no-results">Sin partidos jugados</span>'}</div></article>`).join('')}</div>
+      <div class="standings-mobile-list">${standings.map((row, index) => `<article class="standings-mobile-card"><div class="standings-mobile-head"><span class="standings-rank">${index + 1}</span><strong>${escapeHTML(row.name)}</strong><b class="standings-points">${row.points}<small>PTS</small></b></div><div class="standings-mobile-stats"><span><small>PJ</small><b>${row.played}</b></span><span><small>PG</small><b>${row.wins}</b></span><span><small>PP</small><b>${row.losses}</b></span><span><small>SETS +/−</small><b>${row.setsWon}/${row.setsLost}</b></span><span><small>COEF. SETS</small><b>${coefficient(row.setsWon, row.setsLost, row.played)}</b></span><span><small>PUNTOS +/−</small><b>${row.ralliesWon}/${row.ralliesLost}</b></span><span><small>COEF. PUNTOS</small><b>${coefficient(row.ralliesWon, row.ralliesLost, row.played)}</b></span></div></article>`).join('')}</div>
       <p class="standings-note">Puntos por set: ${pointsWon} ganado, ${pointsLost} perdido. Prioridad: ${escapeHTML(tieBreaks)}.</p></div>`;
   }
 
@@ -339,7 +339,7 @@
       const championId = finalNode?.winnerTeamId || (finalMatch?.status === 'final' && wins[0] !== wins[1] ? (wins[0] > wins[1] ? finalMatch.teamA : finalMatch.teamB) : '');
       return `<section class="public-bracket-session">
       <header class="public-bracket-heading"><div><span class="category-tag">${escapeHTML(categoryLabel(bracket.category))}</span><p>Llaves y rondas de esta categoría.</p></div>${championId ? `<strong class="bracket-champion">🏆 Campeón: ${escapeHTML(teamName(championId))}</strong>` : ''}</header>
-      <div class="bracket-rounds">${bracket.rounds.map(round => `<section class="bracket-round"><h3>${escapeHTML(round.label)}</h3><div class="bracket-round-matches">${round.matches.map(renderBracketMatch).join('')}</div></section>`).join('')}</div>
+      <div class="bracket-rounds bracket-tree">${bracket.rounds.map(round => `<section class="bracket-round"><h3>${escapeHTML(round.label)}</h3><div class="bracket-round-matches">${round.matches.map(renderBracketMatch).join('')}</div></section>`).join('')}</div>
     </section>`;
     }).join('');
   }
@@ -526,7 +526,7 @@
       $('#ref-branch-select').innerHTML = '';
       $('#ref-match-search').value = '';
       $('#ref-match-list').innerHTML = '<p class="ref-match-empty">Aún no hay partidos disponibles.</p>';
-      $('#ref-match-count').textContent = '0 partidos';
+      updateRefereeMatchCount([]);
       $('#ref-scoreboard').innerHTML = '<div class="empty-state"><h3>Aún no hay un torneo</h3><p>La mesa de árbitros estará disponible cuando el organizador lo cree.</p></div>';
       return;
     }
@@ -594,7 +594,7 @@
     const query = refereeMatchQuery.trim().toLocaleLowerCase('es');
     return matches.filter(match => (refereeAgeFilter === 'all' || (refereeAgeFilter === 'legacy' ? !categoryDivision(match.category) : categoryDivision(match.category) === refereeAgeFilter))
       && (refereeBranchFilter === 'all' || categoryBranch(match.category) === refereeBranchFilter)
-      && (!query || [teamName(match.teamA), teamName(match.teamB), match.court, roundLabel(match.round), categoryLabel(match.category), match.date, match.time]
+      && (!query || [teamName(match.teamA), teamName(match.teamB), groupNameForMatch(match), match.court, roundLabel(match.round), categoryLabel(match.category), match.date, match.time]
         .some(value => String(value || '').toLocaleLowerCase('es').includes(query))));
   }
 
@@ -620,9 +620,17 @@
     renderRefereeMatchList(refereeFilteredMatches(matches));
   }
 
+  function updateRefereeMatchCount(matches) {
+    const live = matches.filter(match => match.status === 'live').length;
+    const liveCount = $('#ref-live-match-count');
+    const totalCount = $('#ref-total-match-count');
+    if (liveCount) liveCount.textContent = `${live} EN VIVO`;
+    if (totalCount) totalCount.textContent = `${matches.length} PARTIDOS`;
+  }
+
   function renderRefereeMatchList(matches) {
     const list = $('#ref-match-list');
-    $('#ref-match-count').textContent = `${matches.length} ${matches.length === 1 ? 'partido' : 'partidos'}`;
+    updateRefereeMatchCount(matches);
     list.innerHTML = matches.length ? matches.map(match => `<button type="button" class="ref-match-option ${match.id === selectedMatchId ? 'is-selected' : ''}" data-referee-match="${escapeHTML(match.id)}" role="option" aria-selected="${match.id === selectedMatchId}">
       <span class="ref-match-option-state ${match.status === 'live' ? 'is-live' : match.status === 'final' ? 'is-final' : ''}">${statusText(match.status)}</span>
       <strong>${escapeHTML(teamName(match.teamA))}<span>vs</span>${escapeHTML(teamName(match.teamB))}</strong>
@@ -1215,7 +1223,7 @@
       return;
     }
     if (new Set(rankingCriteria).size !== 3) {
-      error.textContent = 'Selecciona una vez cada criterio: rendimiento, cociente de tantos y coeficiente de sets.';
+      error.textContent = 'Selecciona una vez cada criterio: puntos, cociente de tantos y coeficiente de sets.';
       error.hidden = false;
       return;
     }

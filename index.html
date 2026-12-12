@@ -107,9 +107,9 @@
               <div class="ref-match-filters">
                 <label>Categoría<select id="ref-age-select" aria-label="Filtrar por categoría"></select></label>
                 <label>Rama<select id="ref-branch-select" aria-label="Filtrar por rama"></select></label>
-                <label class="ref-match-search-label">Buscar partido<input id="ref-match-search" type="search" placeholder="Equipo, etapa o cancha" autocomplete="off" /></label>
+                <label class="ref-match-search-label">Buscar partido<input id="ref-match-search" type="search" placeholder="Equipo, grupo, etapa o cancha" autocomplete="off" /></label>
               </div>
-              <div class="ref-match-list-heading"><strong id="ref-match-count">Partidos</strong><span>Desliza para ver más</span></div>
+              <div class="ref-match-list-heading"><strong id="ref-match-count"><span id="ref-live-match-count" class="ref-match-live-count">0 EN VIVO</span><span aria-hidden="true">·</span><span id="ref-total-match-count">0 PARTIDOS</span></strong><span>Desliza para ver más</span></div>
               <div id="ref-match-list" class="ref-match-list" role="listbox" aria-label="Partidos disponibles"></div>
             </div>
             <div id="ref-scoreboard"></div>
@@ -161,11 +161,11 @@
             </fieldset>
             <fieldset class="setup-choice-group ranking-settings">
               <legend>Prioridades para ordenar las posiciones</legend>
-              <p class="form-hint">Rendimiento = puntos de clasificación por partido; cociente de tantos = puntos anotados ÷ recibidos; coeficiente de sets = sets ganados ÷ perdidos.</p>
+              <p class="form-hint">Puntos (puntuación de clasificación por partido); Cociente de tantos (anotados ÷ recibidos); Coeficiente de sets (ganados ÷ perdidos).</p>
               <div class="ranking-settings-grid">
-                <label>Prioridad 1<select name="rankingPriority1"><option value="performance" selected>Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
-                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Rendimiento: puntos</option><option value="points" selected>Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
-                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets" selected>Coeficiente de sets</option></select></label>
+                <label>Prioridad 1<select name="rankingPriority1"><option value="performance" selected>Puntos</option><option value="points">Cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
+                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Puntos</option><option value="points" selected>Cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
+                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Puntos</option><option value="points">Cociente de tantos</option><option value="sets" selected>Coeficiente de sets</option></select></label>
                 <label>Clasifican por grupo<input name="qualifiersPerGroup" type="number" min="1" max="8" value="2" required /></label>
               </div>
             </fieldset>
@@ -250,9 +250,9 @@
               <label>Categoría<select name="category" id="bracket-category" required></select></label>
               <label>Clasifican por grupo<input name="qualifiersPerGroup" type="number" min="1" max="8" value="2" required /></label>
               <div class="ranking-settings-grid bracket-ranking-settings">
-                <label>Prioridad 1<select name="rankingPriority1"><option value="performance">Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
-                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
-                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Rendimiento: puntos</option><option value="points">Coeficiente de puntos: cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
+                <label>Prioridad 1<select name="rankingPriority1"><option value="performance">Puntos</option><option value="points">Cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
+                <label>Prioridad 2<select name="rankingPriority2"><option value="performance">Puntos</option><option value="points">Cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
+                <label>Prioridad 3<select name="rankingPriority3"><option value="performance">Puntos</option><option value="points">Cociente de tantos</option><option value="sets">Coeficiente de sets</option></select></label>
               </div>
               <label>Fecha<select name="date" id="bracket-date" required></select></label>
               <label>Hora del primer partido<input name="time" type="time" value="09:00" required /></label>

@@ -1488,7 +1488,7 @@ async function createTournament(body) {
       || bracketSettingsInput.rankingCriteria.length !== DEFAULT_RANKING_CRITERIA.length
       || new Set(bracketSettingsInput.rankingCriteria.map(String)).size !== DEFAULT_RANKING_CRITERIA.length
       || bracketSettingsInput.rankingCriteria.some(criterion => !VALID_RANKING_CRITERIA.has(String(criterion))))) {
-    return { status: 400, error: 'Elige una sola vez cada criterio: rendimiento, cociente de tantos y coeficiente de sets.' };
+    return { status: 400, error: 'Elige una sola vez cada criterio: puntos, cociente de tantos y coeficiente de sets.' };
   }
   const targets = [25, 25, 15, 25, 25].map((fallback, index) => pointsPerSet[index] ?? fallback);
   const slugBase = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 98) || 'torneo';
@@ -1559,7 +1559,7 @@ async function generateBracketForCategory(body) {
       || body.rankingCriteria.length !== DEFAULT_RANKING_CRITERIA.length
       || new Set(body.rankingCriteria.map(String)).size !== DEFAULT_RANKING_CRITERIA.length
       || body.rankingCriteria.some(criterion => !VALID_RANKING_CRITERIA.has(String(criterion))))) {
-    return { status: 400, error: 'Elige una sola vez cada criterio: rendimiento, cociente de tantos y coeficiente de sets.' };
+    return { status: 400, error: 'Elige una sola vez cada criterio: puntos, cociente de tantos y coeficiente de sets.' };
   }
   const date = String(body.date || '');
   const time = String(body.time || '');
